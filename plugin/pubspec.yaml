@@ -1,0 +1,12 @@
+name: monty_analysis_plugin
+publish_to: none
+description: Isolated analyzer host for the monty_analysis plugin.
+version: 0.160.0-dev.1
+environment:
+  sdk: ^3.14.0
+dependencies:
+  monty_analysis:
+    path: ..
+  analysis_server_plugin: 0.3.22
+  analyzer: 14.3.0
+  crypto: ^3.0.8

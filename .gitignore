@@ -1,0 +1,11 @@
+.dart_tool/
+.packages
+build/
+coverage/
+__pycache__/
+*.py[cod]
+.DS_Store
+.seed-validation/
+native/check_only/target/
+native/check_only/comparison/target/
+native/check_only/assets/

@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "assets": {
+    "linux-x64": {
+      "path": "assets/linux-x64/monty-check-only",
+      "target": "x86_64-unknown-linux-gnu",
+      "checker_version": "1.7.0",
+      "checker_revision": "46a2daa8a6273216bd3969d23576bfcfa998b460",
+      "sha256": null
+    },
+    "linux-arm64": {
+      "path": "assets/linux-arm64/monty-check-only",
+      "target": "aarch64-unknown-linux-gnu",
+      "checker_version": "1.7.0",
+      "checker_revision": "46a2daa8a6273216bd3969d23576bfcfa998b460",
+      "sha256": null
+    },
+    "macos-arm64": {
+      "path": "assets/macos-arm64/monty-check-only",
+      "target": "aarch64-apple-darwin",
+      "checker_version": "1.7.0",
+      "checker_revision": "46a2daa8a6273216bd3969d23576bfcfa998b460",
+      "sha256": "17186d7072cd7702ca44737fc39ef5a9ebaa6797edde43b70945108b6f2828a0"
+    },
+    "windows-x64": {
+      "path": "assets/windows-x64/monty-check-only.exe",
+      "target": "x86_64-pc-windows-msvc",
+      "checker_version": "1.7.0",
+      "checker_revision": "46a2daa8a6273216bd3969d23576bfcfa998b460",
+      "sha256": null
+    }
+  }
+}

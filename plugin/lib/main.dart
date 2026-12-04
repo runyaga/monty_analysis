@@ -1,0 +1,177 @@
+import 'dart:convert';
+import 'dart:isolate';
+
+import 'package:analysis_server_plugin/plugin.dart';
+import 'package:analysis_server_plugin/registry.dart';
+import 'package:analyzer/analysis_rule/analysis_rule.dart';
+import 'package:analyzer/analysis_rule/rule_context.dart';
+import 'package:analyzer/analysis_rule/rule_visitor_registry.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
+import 'package:analyzer/error/error.dart';
+import 'package:analyzer/file_system/file_system.dart';
+
+import 'package:monty_analysis/src/hostgen/manifest.dart';
+import 'package:monty_analysis/src/literal_check/rule.dart';
+
+final plugin = MontyPlugin();
+
+class MontyPlugin extends Plugin {
+  @override
+  String get name => 'monty_analysis';
+
+  @override
+  Future<void> register(PluginRegistry registry) async {
+    final entry = await Isolate.resolvePackageUri(
+      Uri.parse('package:monty_analysis/src/hostgen/emit.py'),
+    );
+    if (entry == null) throw StateError('Plugin package assets absent');
+    final assets = entry.resolve('./');
+    registry.registerWarningRule(MontyBindings(assets));
+    final config = await Isolate.packageConfig;
+    if (config == null) throw StateError('Plugin package configuration absent');
+    registry.registerWarningRule(
+      PythonLiterals(
+        entry.resolve('../literal_check/driver.dart'),
+        entry.resolve('../../../native/check_only/assets.json'),
+        config,
+      ),
+    );
+  }
+}
+
+class MontyBindings extends MultiAnalysisRule {
+  MontyBindings(this.assets)
+    : super(
+        name: 'monty_bindings',
+        description: 'Check generated host bindings.',
+      );
+  final Uri assets;
+  static const stale = LintCode(
+    'monty_stale_binding',
+    'Generated bindings are stale: {0}. Run dart run monty_analysis:hostgen.',
+    severity: DiagnosticSeverity.WARNING,
+  );
+  static const raw = LintCode(
+    'monty_raw_registration',
+    "Declared name '{0}' uses raw ExternalFunction registration.",
+    severity: DiagnosticSeverity.WARNING,
+  );
+  @override
+  List<LintCode> get diagnosticCodes => [stale, raw];
+  @override
+  void registerNodeProcessors(
+    RuleVisitorRegistry registry,
+    RuleContext context,
+  ) {
+    final visitor = _Bindings(this, context);
+    registry.addTopLevelVariableDeclaration(this, visitor);
+    registry.addClassDeclaration(this, visitor);
+    registry.addInstanceCreationExpression(this, visitor);
+  }
+}
+
+class _Bindings extends SimpleAstVisitor<void> {
+  _Bindings(this.rule, this.context);
+  final MontyBindings rule;
+  final RuleContext context;
+
+  String? read(String name) {
+    final unit = context.currentUnit;
+    final root = context.package?.root.path;
+    if (unit == null || root == null) return null;
+    final paths = unit.file.provider.pathContext;
+    final path = name.startsWith('@monty_analysis/')
+        ? rule.assets
+              .resolve(name.substring('@monty_analysis/'.length))
+              .toFilePath()
+        : paths.join(root, name);
+    final file = unit.file.provider.getFile(path);
+    return file.exists ? file.readAsStringSync() : null;
+  }
+
+  List<String> owners() {
+    final unit = context.currentUnit;
+    final root = context.package?.root.path;
+    if (unit == null || root == null) return [];
+    final provider = unit.file.provider;
+    final paths = provider.pathContext;
+    final found = <String>[];
+    void walk(Folder folder) {
+      if (!folder.exists) return;
+      for (final child in folder.getChildren()) {
+        switch (child) {
+          case Folder():
+            walk(child);
+          case File():
+            if (child.path.endsWith('.dart') &&
+                !child.path.endsWith('.g.dart') &&
+                child.readAsStringSync().contains('@PythonStubs')) {
+              found.add(
+                paths.relative(child.path, from: root).replaceAll(r'\', '/'),
+              );
+            }
+        }
+      }
+    }
+
+    for (final directory in ['bin', 'lib']) {
+      walk(provider.getFolder(paths.join(root, directory)));
+    }
+    return found..sort();
+  }
+
+  void declaration(AnnotatedNode node) {
+    if (!node.metadata.any(
+      (a) => a.name.toSource().startsWith('PythonStubs'),
+    )) {
+      return;
+    }
+    final manifest = read('hostgen.manifest.json');
+    final stale = manifest == null
+        ? ['missing manifest']
+        : staleManifest(manifest, owners: owners(), read: read);
+    if (stale.isNotEmpty) {
+      rule.reportAtNode(
+        node.metadata.first,
+        diagnosticCode: MontyBindings.stale,
+        arguments: [stale.join(', ')],
+      );
+    }
+  }
+
+  @override
+  void visitTopLevelVariableDeclaration(TopLevelVariableDeclaration node) =>
+      declaration(node);
+  @override
+  void visitClassDeclaration(ClassDeclaration node) => declaration(node);
+  @override
+  void visitInstanceCreationExpression(InstanceCreationExpression node) {
+    if (context.currentUnit?.file.path.endsWith('.g.dart') ?? false) return;
+    final constructor = node.constructorName.element;
+    if (constructor?.enclosingElement.name != 'ExternalFunction' ||
+        !(constructor?.library.uri.toString().startsWith(
+              'package:dart_monty/',
+            ) ??
+            false))
+      return;
+    if (node.argumentList.arguments.firstOrNull?.argumentExpression
+            .computeConstantValue()
+            ?.value
+            ?.toStringValue()
+        case final value?) {
+      final manifest = read('hostgen.manifest.json');
+      if (manifest == null) return;
+      final saved = jsonDecode(manifest);
+      if (saved case {'declaredNames': final List<Object?> names}) {
+        if (names.contains(value)) {
+          rule.reportAtNode(
+            node.argumentList.arguments.first,
+            diagnosticCode: MontyBindings.raw,
+            arguments: [value],
+          );
+        }
+      }
+    }
+  }
+}

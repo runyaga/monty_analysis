@@ -1,0 +1,25 @@
+[package]
+name = "monty-check-only"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "monty-check-only"
+path = "../src/main.rs"
+
+[features]
+default = ["checker15"]
+checker15 = []
+
+[dependencies]
+monty-type-checking = { git = "https://github.com/pydantic/monty", rev = "c707204276f017ce683061e9b8f5ee2b05243359" }
+monty-types = { git = "https://github.com/pydantic/monty", rev = "c707204276f017ce683061e9b8f5ee2b05243359" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+debug = 0
+strip = true
