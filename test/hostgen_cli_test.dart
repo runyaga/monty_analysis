@@ -1,0 +1,165 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:test/test.dart';
+
+void main() {
+  final root = Directory.current.path;
+  final config = File('$root/.dart_tool/package_config.json').uri;
+  final dart = File('${File(Platform.resolvedExecutable).parent.path}/dart');
+  for (final inline in [true, false]) {
+    test('${inline ? 'inline' : 'file'} workflow freshness', () async {
+      final directory = Directory.systemTemp.createTempSync('hostgen-cli-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      File file(String path) => File('${directory.path}/$path');
+      void write(String path, String source) {
+        file(path).parent.createSync(recursive: true);
+        file(path).writeAsStringSync(source);
+      }
+
+      // A copied tool isolates identity mutations from the working tree.
+      final tool = Directory('${directory.path}/tool')..createSync();
+      for (final path in [
+        'bin/hostgen.dart',
+        'lib/src/hostgen/hostgen.dart',
+        'lib/src/hostgen/manifest.dart',
+        'lib/src/hostgen/emit.py',
+        'pubspec.yaml',
+      ]) {
+        write('tool/$path', File('$root/$path').readAsStringSync());
+      }
+      final packageConfig = jsonDecode(
+        File.fromUri(config).readAsStringSync(),
+      ) as Map<String, Object?>;
+      for (final package in packageConfig['packages'] as List<Object?>) {
+        final entry = package as Map<String, Object?>;
+        entry['rootUri'] = entry['name'] == 'monty_analysis'
+            ? tool.uri.toString()
+            : config.resolve(entry['rootUri'] as String).toString();
+      }
+      write('packages.json', jsonEncode(packageConfig));
+      write('pubspec.yaml', '''
+name: consumer
+environment:
+  sdk: ^3.14.0
+dart_monty:
+  hostgen:
+    sample:
+      integers: int
+      supplement: lib/supplement.dart
+      dependencies:
+        helper: stubs/helper.pyi
+${inline ? '' : '      library: lib/sample.dart\n      stubs: stubs/sample.pyi'}
+''');
+      final fixtures = Directory('$root/test/fixtures/hostgen');
+      write(
+        'lib/sample.dart',
+        File('${fixtures.path}/${inline ? 'inline' : 'file'}.dart')
+            .readAsStringSync(),
+      );
+      write(
+        'lib/supplement.dart',
+        File('${fixtures.path}/supplement.dart').readAsStringSync(),
+      );
+      write(
+        'stubs/sample.pyi',
+        File('${fixtures.path}/sample.pyi').readAsStringSync(),
+      );
+      write('stubs/helper.pyi', 'def helper() -> int: ...\n');
+
+      final executable = dart.existsSync()
+          ? dart.path
+          : Platform.resolvedExecutable;
+      final compiled = await Process.run(executable, [
+        'compile',
+        'kernel',
+        '--packages=${file('packages.json').path}',
+        '${tool.path}/bin/hostgen.dart',
+        '-o',
+        file('hostgen.dill').path,
+      ]);
+      expect(compiled.exitCode, 0, reason: '${compiled.stderr}');
+
+      Future<ProcessResult> run({
+        bool check = false,
+        bool source = false,
+      }) => Process.run(
+        executable,
+        [
+          '--packages=${file('packages.json').path}',
+          source ? '${tool.path}/bin/hostgen.dart' : file('hostgen.dill').path,
+          if (check) '--check',
+        ],
+        workingDirectory: directory.path,
+        environment: check
+            ? {'PATH': '/no-executables', 'HOSTGEN_PYTHON': '/missing/python'}
+            : null,
+      );
+      final generated = await run();
+      expect(generated.exitCode, 0, reason: '${generated.stderr}');
+      final fresh = await run(check: true, source: true);
+      expect(fresh.exitCode, 0, reason: '${fresh.stderr}');
+      expect(fresh.stdout, contains('Python not required'));
+      final manifest = jsonDecode(
+        file('hostgen.manifest.json').readAsStringSync(),
+      ) as Map<String, Object?>;
+      final inputs = manifest['inputs'] as Map<String, Object?>;
+      final outputs = manifest['outputs'] as Map<String, Object?>;
+      expect(
+        outputs.keys,
+        contains('hostgen/lib/sample/sample.agreement.json'),
+      );
+      expect(outputs.length, 7);
+
+      Future<void> mutate(String path, String label) async {
+        final before = file(path).existsSync()
+            ? file(path).readAsStringSync()
+            : null;
+        write(path, '${before ?? ''}\n');
+        final result = await run(check: true);
+        expect(result.exitCode, 1, reason: '$path: ${result.stderr}');
+        expect(result.stderr, contains(label));
+        if (before == null) {
+          file(path).deleteSync();
+        } else {
+          write(path, before);
+        }
+      }
+
+      for (final path in inputs.keys) {
+        final actual = path.startsWith('@monty_analysis/')
+            ? 'tool/${switch (path) {
+                '@monty_analysis/bin/hostgen.dart' => 'bin/hostgen.dart',
+                '@monty_analysis/pubspec.yaml' => 'pubspec.yaml',
+                _ => 'lib/src/hostgen/${path.split('/').last}',
+              }}'
+            : path;
+        await mutate(actual, 'inputs $path');
+      }
+      for (final path in outputs.keys) {
+        await mutate(path, 'outputs $path');
+        final before = file(path).readAsStringSync();
+        file(path).deleteSync();
+        final missing = await run(check: true);
+        expect(missing.exitCode, 1);
+        expect(missing.stderr, contains('outputs $path'));
+        write(path, before);
+      }
+      final restored = await run(check: true);
+      expect(restored.exitCode, 0, reason: '${restored.stderr}');
+      write('lib/extra.dart', '@PythonStubs() const extra = "";');
+      final owner = await run(check: true);
+      expect(owner.exitCode, 1);
+      expect(owner.stderr, contains('annotated library set'));
+      file('lib/extra.dart').deleteSync();
+      write('hostgen.manifest.json', '{broken');
+      final broken = await run(check: true);
+      expect(broken.exitCode, 1);
+      expect(broken.stderr, contains('manifest JSON'));
+      file('hostgen.manifest.json').deleteSync();
+      final missing = await run(check: true);
+      expect(missing.exitCode, 1);
+      expect(missing.stderr, contains('missing hostgen manifest'));
+    }, timeout: const Timeout(Duration(minutes: 5)));
+  }
+}

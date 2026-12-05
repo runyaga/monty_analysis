@@ -124,12 +124,15 @@ Future<void> main(List<String> arguments) async {
     '@monty_analysis/manifest.dart': File.fromUri(
       asset.resolve('manifest.dart'),
     ).path,
+    '@monty_analysis/pubspec.yaml': File.fromUri(
+      asset.resolve('../../../pubspec.yaml'),
+    ).path,
+    '@monty_analysis/bin/hostgen.dart': File.fromUri(
+      asset.resolve('../../../bin/hostgen.dart'),
+    ).path,
   };
-  final inputs = <String>{
-    'pubspec.yaml',
-    if (File('pubspec.lock').existsSync()) 'pubspec.lock',
-    if (File('lib/host_authoring.dart').existsSync()) 'lib/host_authoring.dart',
-  };
+  const optionalInputs = {'pubspec.lock', 'lib/host_authoring.dart'};
+  final inputs = <String>{'pubspec.yaml', ...optionalInputs};
   final owners = <String>[];
   for (final directory in ['bin', 'lib']) {
     if (!Directory(directory).existsSync()) continue;
@@ -331,7 +334,10 @@ Future<void> main(List<String> arguments) async {
       inputs.addAll(deps.values.map((v) => '$v'));
   }
   final hashes = {
-    for (final path in inputs.toList()..sort()) path: digest(path),
+    for (final path in inputs.toList()..sort())
+      path: optionalInputs.contains(path) && !File(path).existsSync()
+          ? null
+          : digest(path),
     for (final entry in toolInputs.entries) entry.key: digest(entry.value),
   };
   final process = await Process.start(
@@ -353,13 +359,14 @@ Future<void> main(List<String> arguments) async {
       artifactPath(job, 'narrowed.pyi'),
       artifactPath(job, 'bare.pyi'),
       artifactPath(job, 'declarations.json'),
+      artifactPath(job, 'agreement.json'),
     ],
     for (final job in jobs)
       '${job['library']}'.replaceFirst(RegExp(r'\.dart$'), '.g.dart'),
   };
   manifest.writeAsStringSync(
     '${const JsonEncoder.withIndent('  ').convert({
-      'schema': 1,
+      'schema': 2,
       'owners': owners,
       'declaredNames': (jobs.expand((job) {
         final artifact = jsonDecode(File(artifactPath(job, 'declarations.json')).readAsStringSync());

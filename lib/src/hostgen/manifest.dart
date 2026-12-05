@@ -10,8 +10,13 @@ List<String> staleManifest(
   required List<String> owners,
   required String? Function(String) read,
 }) {
-  final saved = jsonDecode(manifest);
-  if (saved is! Map<String, Object?> || saved['schema'] != 1) {
+  Object? saved;
+  try {
+    saved = jsonDecode(manifest);
+  } on FormatException {
+    return ['manifest JSON'];
+  }
+  if (saved is! Map<String, Object?> || saved['schema'] != 2) {
     return ['manifest schema'];
   }
   final stale = <String>[];
@@ -22,6 +27,9 @@ List<String> staleManifest(
     if (saved[group] case final Map<String, Object?> entries) {
       for (final entry in entries.entries) {
         final source = read(entry.key);
+        if (group == 'inputs' && entry.value == null && source == null) {
+          continue;
+        }
         if (source == null || sourceHash(source) != entry.value) {
           stale.add('$group ${entry.key}');
         }
