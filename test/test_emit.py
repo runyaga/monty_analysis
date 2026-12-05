@@ -49,9 +49,10 @@ lane['generate'](Path(sys.argv[2]))
                 outputs[0]['native_lane_d_test.g.dart'],
                 (driver.parent / 'native_lane_d_test.g.dart').read_bytes())
 
-    def test_sync_handler_keeps_future_or(self):
+    def test_sync_handler_rejects_future_signature(self):
         output = generate('def value() -> int: ...\nasync def later() -> int: ...')
-        self.assertIn('required FutureOr<int> Function(_$SampleValueArgs args) value', output)
+        self.assertIn('required int Function(_$SampleValueArgs args) value', output)
+        self.assertNotIn('FutureOr', output)
         self.assertIn('required Future<int> Function(_$SampleLaterArgs args) later', output)
 
     def test_class_callbacks_await_in_async_closures(self):
@@ -104,6 +105,106 @@ class Restricted:
         self.assertIn("instancePolicies: ExposurePolicies(eagerAttrs: ExposurePolicy.named(['eager']),", output)
         self.assertIn("'eager': (self) =>", output)
         self.assertNotIn("'hidden': (self) =>", output)
+
+
+class ScalarDeclarationTest(unittest.TestCase):
+    def test_scalar_descriptors_use_runtime_representations(self):
+        output = generate("""
+from typing import Any
+def types(i: int, s: str, b: bool, f: float, raw: bytes,
+          empty: None, tagged: Any, opaque: object) -> None: ...
+""")
+        for typ, descriptor in [('int', 'intValue'), ('String', 'string'),
+                                ('bool', 'boolean'), ('double', 'floatValue'),
+                                ('Uint8List', 'bytes'), ('()', 'none'),
+                                ('MontyValue', 'any')]:
+            self.assertIn(f'HostParameter<{typ}>.positionalOrKeyword(', output)
+            self.assertIn('HostTypes.' + descriptor, output)
+        self.assertIn('result: HostTypes.none', output)
+        for obsolete in ('HostAnnotation(', 'HostDeclaration(',
+                         'ExternalFunction(', 'BindingCodec', 'BindingSession'):
+            self.assertNotIn(obsolete, output)
+
+    def test_parameter_order_and_python_names(self):
+        output = generate('def greet(first_name: str, /, count: int, *, loud: bool) -> str: ...')
+        expected = ["HostParameter<String>.positionalOnly('first_name', HostTypes.string)",
+                    "HostParameter<int>.positionalOrKeyword('count', HostTypes.intValue)",
+                    "HostParameter<bool>.keywordOnly('loud', HostTypes.boolean)"]
+        self.assertEqual(sorted(expected, key=output.index), expected)
+        self.assertIn('final String firstName;', output)
+        self.assertIn('const _$SampleGreetArgs(this.firstName, this.count, this.loud);', output)
+
+    def test_integer_policy_applies_to_each_descriptor(self):
+        job = dict(name='sample', library='sample.dart', source_path='sample.pyi',
+                   source='def count(value: int) -> int: ...', inline=True,
+                   form='functions', integers={'default': 'BigInt', 'count.value': 'int'})
+        output = emit.Lowering(job).emit()
+        self.assertIn("HostParameter<int>.positionalOrKeyword('value', HostTypes.intValue)", output)
+        self.assertIn('result: HostTypes.bigInt', output)
+        self.assertIn('required BigInt Function(', output)
+        self.assertNotIn('BindingCodec', output)
+
+    def test_alias_import_and_docs(self):
+        output = generate("""
+from typing import Any as Value
+async def fetch(value: Value) -> bytes:
+    \"\"\"Return the payload.\"\"\"
+    ...
+""")
+        self.assertIn('final MontyValue value;', output)
+        self.assertIn("String? get docs => 'Return the payload.';", output)
+        self.assertIn('result: HostTypes.bytes', output)
+        self.assertIn('isAsync: true', output)
+        self.assertIn('required Future<Uint8List> Function(', output)
+
+    def test_name_collisions_still_fail(self):
+        for source in ('def value() -> int: ...\ndef Value() -> int: ...',
+                       'def get_value() -> int: ...\ndef getValue() -> int: ...',
+                       'def read(first_name: str, firstName: str) -> str: ...'):
+            with self.subTest(source=source), self.assertRaisesRegex(ValueError, 'collision'):
+                generate(source)
+
+    def test_no_contract_code_executes(self):
+        output = generate('def value() -> int:\n    raise RuntimeError("must not run")')
+        self.assertIn('result: HostTypes.intValue', output)
+        self.assertNotIn('RuntimeError', output)
+
+    def test_shapes_need_no_callbacks(self):
+        output = generate('def value() -> int: ...')
+        self.assertIn('final _$SampleValueShape = HostCallableShape(', output)
+        self.assertIn('HostCallableShape get shape => _$SampleValueShape;', output)
+        self.assertIn('const _$SampleValueDeclaration(this.callback);', output)
+
+    def test_class_form_uses_the_same_callback_contract(self):
+        job = dict(name='sample', library='sample.dart', source_path='sample.pyi',
+                   source='def value(x: int) -> int: ...', inline=True,
+                   form='class', integers='int')
+        output = emit.Lowering(job).emit()
+        self.assertIn('abstract interface class _$SampleHost {', output)
+        self.assertIn('int value(_$SampleValueArgs args);', output)
+        self.assertNotIn('FutureOr', output)
+
+    def test_empty_surface(self):
+        output = generate('')
+        self.assertIn('Map<String, _$SampleDeclaration> _$sampleFunctions() {', output)
+
+    def test_later_surfaces_keep_the_existing_path(self):
+        for source in ('def value(x: int = 1) -> int: ...',
+                       'def value(*xs: int) -> int: ...',
+                       'def value() -> list[int]: ...'):
+            with self.subTest(source=source):
+                self.assertIn('BindingSession', generate(source))
+
+    def test_scalar_goldens(self):
+        fixture = Path(__file__).parent / 'fixtures/runtime_consumer'
+        source = (fixture / 'surface.pyi').read_text()
+        for inline, name in ((True, 'surface'), (False, 'module')):
+            with self.subTest(inline=inline):
+                job = dict(name=name, library='bin/probe.dart', source=source,
+                           source_path='surface.pyi', inline=inline,
+                           form='functions', integers='int')
+                output = "// GENERATED by hostgen. Do not edit.\npart of 'probe.dart';\n" + emit.Lowering(job).emit() + '\n'
+                self.assertEqual(output, (fixture / f'bin/{name}.g.dart').read_text())
 
 
 if __name__ == '__main__':

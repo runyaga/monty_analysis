@@ -269,7 +269,134 @@ class Lowering:
         if isinstance(value, str): return f'const MontyString({quote(value)})'
         self.error(node, 'unsupported default recipe')
 
+    def scalar_descriptor(self, annotation):
+        """Map the first surface group's canonical Dart representations."""
+        if annotation is None:
+            return None
+        text = ast.unparse(self.resolve(annotation))
+        if text == 'int':
+            typ = self.integer_policies.get(self.context, self.ints)
+            return typ, 'HostTypes.intValue' if typ == 'int' else 'HostTypes.bigInt'
+        return {
+            'str': ('String', 'HostTypes.string'),
+            'bool': ('bool', 'HostTypes.boolean'),
+            'float': ('double', 'HostTypes.floatValue'),
+            'bytes': ('Uint8List', 'HostTypes.bytes'),
+            'None': ('()', 'HostTypes.none'),
+            'Any': ('MontyValue', 'HostTypes.any'),
+            'object': ('MontyValue', 'HostTypes.any'),
+        }.get(text)
+
+    def scalar_functions(self):
+        """Select complete jobs within the required scalar function surface."""
+        functions = []
+        names = set()
+        for node in self.tree.body:
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                continue
+            if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+                continue
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                return None
+            if node.name.startswith('_'):
+                continue
+            if node.name in names or node.decorator_list:
+                return None
+            names.add(node.name)
+            args = node.args
+            if args.defaults or any(d is not None for d in args.kw_defaults) or args.vararg or args.kwarg:
+                return None
+            for arg in args.posonlyargs + args.args + args.kwonlyargs:
+                self.context = node.name + '.' + arg.arg
+                if self.scalar_descriptor(arg.annotation) is None:
+                    return None
+            self.context = node.name + '.return'
+            if self.scalar_descriptor(node.returns) is None:
+                return None
+            functions.append(node)
+        # Capability restrictions and aliases need the later registration adapter.
+        if self.job.get('capabilities') or self.job.get('aliases'):
+            return None
+        return functions
+
+    def emit_scalar_registration(self, entries, base):
+        """Keep the pending H5 registration boundary in one emitter method."""
+        job = self.job
+        factory = '_$' + job['name'] + ('Functions' if job['inline'] else 'Module')
+        lines = [f'Map<String, {base}> {factory}({{'] if entries else [f'Map<String, {base}> {factory}() {{']
+        for method, args, result, declaration in entries:
+            lines.append(f'  required {result} Function({args} args) {method},')
+        if entries:
+            lines.append('}) {')
+        lines.append('  return Map.unmodifiable({')
+        for method, args, result, declaration in entries:
+            lines.append(f'    {quote(declaration[0])}: {declaration[1]}({method}),')
+        lines += ['  });', '}']
+        if job['form'] == 'class':
+            lines.append(f'abstract interface class _${title(job["name"])}Host {{')
+            for method, args, result, declaration in entries:
+                lines.append(f'  {result} {method}({args} args);')
+            lines.append('}')
+        return lines
+
+    def emit_scalars(self, functions):
+        """Emit handler-free shapes and typed callbacks without raw registration."""
+        mod = title(self.job['name'])
+        base = '_$' + mod + 'Declaration'
+        lines = [f'abstract interface class {base} {{',
+                 '  String get name;', '  String? get docs;',
+                 '  HostCallableShape get shape;', '}']
+        entries = []
+        used = set()
+        for fn in functions:
+            method = self.identifier(fn.name, fn)
+            if title(method) in used:
+                self.error(fn, 'Dart name collision: ' + fn.name)
+            used.add(title(method))
+            prefix = '_$' + mod + title(method)
+            args_class = prefix + 'Args'
+            declaration = prefix + 'Declaration'
+            params = [(arg, 'positionalOnly') for arg in fn.args.posonlyargs]
+            params += [(arg, 'positionalOrKeyword') for arg in fn.args.args]
+            params += [(arg, 'keywordOnly') for arg in fn.args.kwonlyargs]
+            fields = [self.identifier(arg.arg, arg) for arg, _ in params]
+            if len(set(fields)) != len(fields):
+                self.error(fn, 'Dart parameter name collision')
+            descriptors = []
+            lines += [f'final class {args_class} {{',
+                      f'  const {args_class}(' + ', '.join('this.' + f for f in fields) + ');']
+            for (arg, kind), field in zip(params, fields):
+                self.context = fn.name + '.' + arg.arg
+                typ, descriptor = self.scalar_descriptor(arg.annotation)
+                lines.append(f'  final {typ} {field};')
+                descriptors.append(f'const HostParameter<{typ}>.{kind}({quote(arg.arg)}, {descriptor})')
+            lines.append('}')
+            self.context = fn.name + '.return'
+            result, descriptor = self.scalar_descriptor(fn.returns)
+            is_async = isinstance(fn, ast.AsyncFunctionDef)
+            callback_result = f'Future<{result}>' if is_async else result
+            docs = ast.get_docstring(fn)
+            shape = prefix + 'Shape'
+            lines += [f'final {shape} = HostCallableShape(', '  parameters: [']
+            lines += [f'    {parameter},' for parameter in descriptors]
+            lines += ['  ],', f'  result: {descriptor},',
+                      f'  isAsync: {str(is_async).lower()},', ');',
+                      f'final class {declaration} implements {base} {{',
+                      f'  const {declaration}(this.callback);',
+                      '  @override', f'  String get name => {quote(fn.name)};',
+                      '  @override', f'  String? get docs => {quote(docs) if docs else "null"};',
+                      '  @override', f'  HostCallableShape get shape => {shape};',
+                      f'  final {callback_result} Function({args_class} args) callback;',
+                      f'  {callback_result} call({args_class} args) => callback(args);', '}']
+            entries.append((method, args_class, callback_result, (fn.name, declaration)))
+        lines += self.emit_scalar_registration(entries, base)
+        return '\n'.join(lines)
+
     def emit(self):
+        scalar_functions = self.scalar_functions()
+        self.context = ''
+        if scalar_functions is not None:
+            return self.emit_scalars(scalar_functions)
         job = self.job
         mod = title(job['name'])
         functions = {}

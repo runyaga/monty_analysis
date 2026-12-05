@@ -332,3 +332,48 @@ Because monty_analysis_plugin depends on monty_analysis any which doesn't exist 
 G6 remains blocked until hosted monty_analysis resolves and both hosted dry runs exit 0.
 The root worktree warning requires a clean release checkout.
 No commit, publish, or tag command runs.
+
+## 2026-12-05 A1 first surface group
+
+The first group covers free functions and flat module declaration data with required scalar parameters.
+It covers positional-only, positional-or-keyword, keyword-only, sync and async declarations.
+Scalar descriptors retain canonical runtime representations, including Uint8List bytes and empty-record None.
+Top-level shapes need no callbacks. Typed callback holders retain Python names and docs.
+`emit_scalar_registration` owns the pending H5 registration boundary.
+
+The decision source is `dart_monty2/docs/adr/NNNN-host-callable-declarations.md@65fbfebd1623d3f570b061a1cd8396c260fc2699`.
+The public-runtime fixture uses that checkout through a dev-only path dependency.
+No runtime export is missing for this group.
+
+Later groups cover value defaults, recipe defaults, variadics, containers, unions, optionals, Literal and nominal codecs.
+Jobs with deferred surfaces, aliases or capability restrictions retain the experimental emitter path.
+The first group returns immutable declaration-holder maps until H5 supplies checked registration.
+This fixture proves declaration data and typed callback behavior. It does not prove interpreter dispatch.
+
+Commands and final results:
+
+- `dart --suppress-analytics pub get`: exit 0, `Got dependencies!`.
+- `cd plugin && dart --suppress-analytics pub get`: exit 0, `Got dependencies!`.
+- `python3 -m unittest discover -s test -p 'test_emit.py' -v`: exit 0, `Ran 16 tests`, `OK`.
+- `dart --suppress-analytics analyze --fatal-infos`: exit 0, `No issues found!`.
+- `dart --suppress-analytics test`: exit 0, `00:21 +8 ~1: All tests passed!`.
+- `cd plugin && dart --suppress-analytics test`: exit 0, `00:01 +36: All tests passed!`.
+- `dart --suppress-analytics format test/fixtures/runtime_consumer/bin/probe.dart`: exit 0, formatted the fixture.
+- `python3 test/fixtures/runtime_consumer/verify.py`: exit 0, with the following command results inside the fixture.
+  - `dart --suppress-analytics pub get`: `Got dependencies!`.
+  - `dart --suppress-analytics analyze --fatal-infos`: `No issues found!`.
+  - `dart --suppress-analytics compile kernel bin/probe.dart -o .dart_tool/probe.dill`: compilation succeeds.
+  - `dart .dart_tool/probe.dill`: `PASS: runtime shapes, callbacks, modules, and sync Future rejection`.
+  - `dart --suppress-analytics analyze --format machine bin/reject_future.dart`: expected exit 3 and exactly one error.
+    The error is `ARGUMENT_TYPE_NOT_ASSIGNABLE` for `Future<int> Function(_$SurfaceIdentityArgs)` versus its sync callback type.
+    The verifier reports `PASS: analyzer rejects generated sync callback returning Future<int>` and removes the negative source.
+- `git diff --check`: exit 0, no output.
+
+The root Dart suite skips one native checker test because its generated native asset is absent.
+Initial Dart commands hit restricted telemetry writes and missing package configuration.
+Dependency setup and `--suppress-analytics` resolve the analysis and test commands.
+The descriptor fixture uses kernel execution to avoid runtime package build hooks.
+A manual fixture descriptor needs explicit generic arguments, as the runtime validates canonical parameter representations.
+Generated parameters already carry those arguments.
+All generated kernels, package caches and lockfiles remain ignored.
+No commit or edit to dart_monty2 occurs in this task.
