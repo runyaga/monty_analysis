@@ -595,3 +595,48 @@ Commands and output tails:
 - `git diff --check`: exit 0, no output.
 
 No commit. No dart_monty2 edits.
+## 2026-12-05 A1 second surface group
+
+Group 2 lowers value defaults, recipe defaults, `*args` and `**kwargs` for scalar free functions and flat modules.
+The emitter keeps group 1 declaration holders and the single `emit_scalar_registration` boundary for H5.
+Variadic metadata uses element descriptors. Callback products use typed lists and maps.
+Value defaults use canonical Dart representations, including BigInt, Uint8List, empty-record None and tagged Any values.
+Numeric defaults follow runtime widening rules and preserve negative zero and infinite float literals.
+Portable int overflow and mismatched literal defaults fail with source locations.
+
+The decision source is `dart_monty2/docs/adr/NNNN-host-callable-declarations.md@65fbfebd1623d3f570b061a1cd8396c260fc2699`.
+Two factory-knowledge searches return this contract for recipe identity and variadic element descriptors.
+The runtime source agrees with those rules. This group needs no missing public export.
+
+Ellipsis and mutable defaults require typed `HostDefault<T>` supplement fields.
+Callers supply `HostDefault.recipe` markers with stable IDs, versions and synchronous creators.
+Generated shapes preserve those markers without calling creators.
+Recipe shapes accept supplements and need no callbacks. Declaration holders construct those shapes once per holder.
+Supplement name collisions fail during generation.
+The consumer fixture checks recipe identity, metadata and zero creator calls during declaration construction.
+The Python unittest suite invokes the public-runtime verifier and its sync Future rejection control.
+Both group 1 goldens stay byte-identical.
+
+Commands and results:
+
+- `dart --suppress-analytics format test/fixtures/runtime_consumer/bin/probe.dart`: exit 0, `Formatted 1 file`.
+- `python3 -m unittest discover -s test -p 'test*.py' -v`: exit 0, `Ran 29 tests in 1.657s`, `OK`.
+- `dart --suppress-analytics analyze --fatal-infos`: exit 0, `No issues found!`.
+- `dart --suppress-analytics test`: exit 0, `00:19 +8 ~1: All tests passed!`.
+- `cd plugin && dart --suppress-analytics test`: exit 0, `00:01 +36: All tests passed!`.
+- `python3 test/fixtures/runtime_consumer/verify.py`: exit 0.
+  - `dart --suppress-analytics pub get`: `Got dependencies!`.
+  - `dart --suppress-analytics analyze --fatal-infos`: `No issues found!`.
+  - `dart --suppress-analytics compile kernel bin/probe.dart -o .dart_tool/probe.dill`: kernel compilation succeeds.
+  - `dart .dart_tool/probe.dill`: `PASS: defaults, recipe identity, and variadics`.
+  - The same probe reports `PASS: runtime shapes, callbacks, modules, and sync Future rejection`.
+  - The negative analyzer control reports one `ARGUMENT_TYPE_NOT_ASSIGNABLE` for `Future<int> Function(_$SurfaceIdentityArgs)`.
+  - The verifier reports `PASS: analyzer rejects generated sync callback returning Future<int>`.
+- `git diff --check`: exit 0, no output.
+
+The root Dart suite skips one native checker test because its generated native asset is absent.
+The fixture requires the dev-only sibling runtime path and Dart SDK.
+H5 registration, interpreter dispatch, checkout evaluation and restore remain outside this compile proof.
+Later A1 groups cover container annotations, Literal, nominal codecs, unions, optionals and broader class surfaces.
+Jobs with those surfaces retain the experimental path, including their defaults and variadics.
+No commit or edit to dart_monty2 occurs in this task.

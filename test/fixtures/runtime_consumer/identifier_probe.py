@@ -25,7 +25,7 @@ def verify_identifiers(emitter, root, runtime, run):
         'runtime_type', 'hash_code', 'no_such_method', 'to_string',
         'prefix', 'prefix_value', 'prefixValue', 'Prefix', 'value', 'Value',
         'args', 'callback', 'shape', 'signature', 'functions', 'supplement',
-        'override', 'deprecated', 'pragma',
+        'override', 'deprecated', 'pragma', 'raw0', 'value0', 'entry', 'item',
     })
     names = sorted({name + '_' if keyword.iskeyword(name) else name for name in names})
     aliases, used, functions = {}, set(), []
@@ -34,7 +34,11 @@ def verify_identifiers(emitter, root, runtime, run):
         if stem in used:
             aliases[name] = f'case{index}Name'
         used.add(stem)
-        functions.append(f'def {name}({name}: str, raw: bytes, count: int, flag: bool, real: float, tagged: Any) -> str: ...')
+        functions.append(f'def {name}({name}: Any = ..., raw: bytes = b"", count: int = 1, flag: bool = False, real: float = 1.0, tagged: Any = None) -> str: ...')
+        functions.append(f'def value_case_{index}({name}: str = "value") -> str: ...')
+        functions.append(f'def recipe_case_{index}({name}: Any = ...) -> str: ...')
+        functions.append(f'def args_case_{index}(*{name}: str) -> str: ...')
+        functions.append(f'def kwargs_case_{index}(**{name}: str) -> str: ...')
     source = 'from typing import Any\n' + '\n'.join(functions) + '\n'
     stub = root / '.dart_tool/identifier_names.pyi'
     stub.write_text(source)
@@ -51,6 +55,7 @@ def verify_identifiers(emitter, root, runtime, run):
                         raise AssertionError('Missing Python name: ' + name)
                 # Referencing each private declaration keeps fatal unused infos meaningful.
                 symbols = re.findall(r'^(?:abstract interface class|final class|final) ([\w$]+)', generated, re.M)
+                symbols += re.findall(r'^[\w<>?, ()$]+ (_\$\w+)\(', generated, re.M)
                 factory = '_$identifiers' + ('Functions' if inline else 'Module')
                 implementation = ''
                 if form == 'class':
@@ -61,7 +66,7 @@ def verify_identifiers(emitter, root, runtime, run):
                 probe.write_text("import 'dart:typed_data';\nimport 'package:dart_monty/dart_monty.dart';\n" +
                                  generated + '\n' + implementation + '\nvoid main() { print([' + ', '.join(symbols + [factory]) + ']); }\n')
                 run('dart', 'analyze', '--fatal-infos', str(probe))
-                print(f'PASS: {len(names)} identifier names ({form}, inline={inline})')
+                print(f'PASS: {len(names)} identifier names with defaults and variadics ({form}, inline={inline})')
         for inline in (True, False):
             for form in ('functions', 'class'):
                 job = dict(name='identifiers', library='identifier_probe.dart',
