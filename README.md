@@ -1,9 +1,9 @@
 # monty_analysis
 
-Optional development tools for `dart_monty` host bindings and Python literals.
+Optional development tools for `dart_monty` host bindings.
 This repository is its own work stream and targets the `dart_monty` 0.160.0
 release, as directed in [dart_monty2 issue #915](https://github.com/runyaga/dart_monty2/issues/915).
-The package version is `0.160.0-dev.1` while this seed is under development.
+The package version is `0.160.0`. Dart 3.14 or later is required.
 
 `dart_monty` never depends on `monty_analysis`. Applications that use
 `dart_monty` do not need this package, its analyzer dependencies, Python,
@@ -19,23 +19,19 @@ or the native checker unless they choose these development tools.
   require Python and does not regenerate files.
 - The analyzer plugin reports stale generated bindings and raw registrations
   that use names from generated declarations.
-- The optional Python literal rule checks non-interpolated string literals
-  passed to `dart_monty` methods named `feedRun`, `feedStart`, or `feed`.
-  It uses a native check-only process and maps Python diagnostics back to
-  Dart source positions. It does not execute the Python program.
-- `native/check_only/build.py` builds the pinned Monty 1.7.0 checker and
-  records its hash in `assets.json`. The comparison lock pins Monty 1.5.0.
-  The default build produces only the 1.7.0 executable.
+
+The hosted package excludes native checker assets and build tools.
+The native literal checker is outside the 0.160.0 release scope.
+Default installation needs no native assets or build hooks.
 
 ## Add it to a dart_monty application
 
-For a checkout next to this repository, add this development dependency to
-its `pubspec.yaml`. Keep `dart_monty` in the application's runtime dependencies.
+Add this development dependency to your application's `pubspec.yaml`.
+Keep `dart_monty` in the application's runtime dependencies.
 
 ```yaml
 dev_dependencies:
-  monty_analysis:
-    path: ../monty_analysis
+  monty_analysis: ^0.160.0
 ```
 
 Run these commands from the application directory.
@@ -76,37 +72,27 @@ dart_monty:
 
 ## Enable analyzer checks
 
-For sibling checkouts, add the plugin to the application's
-`analysis_options.yaml`. The plugin has a separate dependency resolution.
+Add the hosted plugin to the application's `analysis_options.yaml`:
 
 ```yaml
 plugins:
-  monty_analysis_plugin:
-    path: ../monty_analysis/plugin
+  monty_analysis_plugin: ^0.160.0
 ```
 
-Python literal checking is off by default. To opt in, first build the
-checker from this repository root with Rust 1.99.0 and Cargo available.
+Restart the Dart Analysis Server, then run `dart analyze`.
+The plugin resolves dependencies separately from the application.
+See the [plugin README](https://github.com/runyaga/monty_analysis/tree/main/plugin) for details.
+
+## Global command
 
 ```sh
-python3 native/check_only/build.py --build
+dart pub global activate monty_analysis 0.160.0
+hostgen
+hostgen --check
 ```
 
-Then add this configuration beside `plugins` in the application's options.
-
-```yaml
-monty_analysis:
-  check_python_literals: true
-  # Optional Python declarations visible to the checked program
-  global_stub: |
-    def scale(value: int) -> int: ...
-```
-
-`modules` maps Python module names to stub source strings. `prelude` supplies
-additional checker context. Missing or mismatched native assets produce a
-setup diagnostic. Native binaries are local build outputs and stay out of git.
-The inherited build manifest lists macOS arm64, Linux arm64 and x64, and
-Windows x64. This seed's build runs on macOS arm64 only.
+Run `hostgen` from the consumer directory. Generation requires Python 3.10 or later.
+Freshness checks do not require Python.
 
 ## Work on this package
 
@@ -115,8 +101,9 @@ dart pub get
 (cd plugin && dart pub get)
 dart analyze --fatal-infos
 (cd plugin && dart analyze --fatal-infos)
-python3 native/check_only/build.py --build
 dart test
+(cd plugin && dart test)
+dart run tool/check_packages.dart
 python3 -m unittest discover -s test -p 'test_*.py' -v
 ```
 
@@ -126,4 +113,12 @@ For an offline environment, add `--offline` to `dart pub get`. If telemetry
 cannot write to the user's home directory, put `--suppress-analytics` directly
 after `dart`.
 
-See [LOG.md](LOG.md) for source revisions, merge decisions, and command results.
+The plugin's local `pubspec_overrides.yaml` selects the parent checkout for development.
+Published archives exclude overrides and use hosted dependencies.
+The package check validates pub's file lists, metadata, and resolved runtime dependencies.
+It prints each dry-run status and output tail. Publish `monty_analysis` before `monty_analysis_plugin`.
+
+```sh
+dart pub publish --dry-run
+(cd plugin && dart pub publish --dry-run)
+```

@@ -161,3 +161,70 @@ A shell glob lookup for telemetry sources exits 0 overall but reports an absent
 
 Only macOS arm64 native behavior is exercised here. This seed does not run
 consumer runtime tests against a published dart_monty 0.160.0 release.
+
+## 2026-12-05 A5 hosted packages
+
+Both packages target 0.160.0 with hosted dependencies and repository metadata.
+The plugin uses an unpublished parent-path override for development.
+Neither package depends on dart_monty.
+The root exports the hostgen executable for global activation.
+Archives exclude native sources, native assets, hooks, caches, tests, overrides, and lockfiles.
+The root archive also contains the plugin's source and package documentation.
+Pub applies ancestor ignore rules to nested packages, so excluding plugin/ hides its own publication files.
+
+The owner must confirm the MIT license choice before publication.
+The draft license text matches packages/dart_monty/LICENSE@65fbfebd1623d3f570b061a1cd8396c260fc2699 in dart_monty2.
+The metadata uses the origin URL, https://github.com/runyaga/monty_analysis, and the requested 0.160.0 versions.
+The repository needs public visibility before release, per the supplied handoff.
+
+The knowledge search uses two queries: monty_analysis hosted packages native checker distribution, and monty_analysis license repository version 0.160.0.
+The optional-tool and coordinated-release rules come from dart_monty2/docs/adr/NNNN-host-callable-declarations.md@65fbfebd1623d3f570b061a1cd8396c260fc2699.
+No prior decision found for this repository's license.
+
+| Directory | Command | Exit and result |
+| --- | --- | --- |
+| root | `dart --suppress-analytics pub get` | 0 |
+| plugin | `dart --suppress-analytics pub get` | 0, parent-path override |
+| root | `dart --suppress-analytics analyze` | 0, no issues |
+| plugin | `dart --suppress-analytics analyze` | 0, no issues |
+| root | `dart --suppress-analytics test` | 0, 8 pass, 1 native checker skip |
+| plugin | `dart --suppress-analytics test` | 0, 36 pass |
+| root | `python3 -m unittest discover -s test -p 'test_*.py' -v` | 0, 5 pass |
+| root | `dart --suppress-analytics format tool/check_packages.dart` | 0 |
+| root | `dart --suppress-analytics run tool/check_packages.dart` | 0, both package file sets pass |
+| root worktree | `dart --suppress-analytics pub publish --dry-run` | 65, modified-file warning |
+| plugin worktree | `dart --suppress-analytics pub publish --dry-run` | 65, modified-file and entrypoint-name warnings, override hint |
+| staged root archive | `dart --suppress-analytics pub publish --dry-run` | 0, hosted resolution, no warnings |
+| staged plugin archive | `dart --suppress-analytics pub publish --dry-run` | 69, hosted monty_analysis absent |
+| root | `git diff --check` | 0 |
+
+The package script stages pub's listed files outside Git and excludes overrides.
+It checks metadata, hosted constraints, required assets, and resolved runtime dependencies for native hooks.
+It accepts the plugin's hosted failure only when pub reports the absent monty_analysis package.
+It prints dry-run statuses and tails, with full logs in the system temporary directory.
+
+Root staged dry-run tail:
+
+```text
+Total compressed archive size: 25 KB.
+The server may enforce additional checks.
+
+Package has 0 warnings.
+```
+
+Plugin staged dry-run tail:
+
+```text
+Resolving dependencies...
+Because monty_analysis_plugin depends on monty_analysis any which doesn't exist (could not find package monty_analysis at https://pub.dev), version solving failed.
+```
+
+The plugin declares `monty_analysis: ^0.160.0`. The root package must reach pub.dev first.
+Hosted installed-consumer proof remains blocked by that missing package.
+The plugin requires lib/main.dart as its analyzer entrypoint, despite pub's library-name warning.
+The worktree remains uncommitted, as requested. No package publish or tag command runs.
+
+Initial dry runs report missing licenses and metadata before package preparation.
+An initial root ignore rule hides the nested plugin's files from its dry run.
+The final rules retain nested source files and preserve both publication file sets.
+The dependency resolver changes plugin/pubspec.lock during checks. Its tracked bytes remain unchanged in the final diff.
