@@ -50,6 +50,15 @@ Generation requires Python 3.10 or later on `PATH`. `HOSTGEN_PYTHON` selects
 another Python executable. Commit generated bindings in the consumer so
 runtime use and freshness checks do not need Python.
 
+Freshness covers annotated sources, `.pyi` files, supplements, dependency
+stubs, pubspec options, and the installed generator's code and package identity.
+The manifest hashes generated Dart, all signature presentations, declaration
+artifacts, agreement probes, and the conversion policy file.
+`--check` returns exit code 1 for changed or missing files and invalid manifests.
+Schema 1 manifests require regeneration.
+The plugin checks annotated declarations and libraries configured through
+`dart_monty.hostgen`, including file workflows without annotations.
+
 For a file-based declaration, configure `dart_monty.hostgen` in the
 application's `pubspec.yaml`. The named library imports the applicable
 `dart_monty` host APIs and declares its generated file with a `part` directive.

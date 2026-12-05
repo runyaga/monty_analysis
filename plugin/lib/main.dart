@@ -10,6 +10,7 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/error/error.dart';
 import 'package:analyzer/file_system/file_system.dart';
+import 'package:yaml/yaml.dart';
 
 import 'package:monty_analysis/src/hostgen/manifest.dart';
 import 'package:monty_analysis/src/literal_check/rule.dart';
@@ -65,6 +66,7 @@ class MontyBindings extends MultiAnalysisRule {
     RuleContext context,
   ) {
     final visitor = _Bindings(this, context);
+    registry.addCompilationUnit(this, visitor);
     registry.addTopLevelVariableDeclaration(this, visitor);
     registry.addClassDeclaration(this, visitor);
     registry.addInstanceCreationExpression(this, visitor);
@@ -82,9 +84,11 @@ class _Bindings extends SimpleAstVisitor<void> {
     if (unit == null || root == null) return null;
     final paths = unit.file.provider.pathContext;
     final path = name.startsWith('@monty_analysis/')
-        ? rule.assets
-              .resolve(name.substring('@monty_analysis/'.length))
-              .toFilePath()
+        ? rule.assets.resolve(switch (name) {
+            '@monty_analysis/pubspec.yaml' => '../../../pubspec.yaml',
+            '@monty_analysis/bin/hostgen.dart' => '../../../bin/hostgen.dart',
+            _ => name.substring('@monty_analysis/'.length),
+          }).toFilePath()
         : paths.join(root, name);
     final file = unit.file.provider.getFile(path);
     return file.exists ? file.readAsStringSync() : null;
@@ -121,23 +125,85 @@ class _Bindings extends SimpleAstVisitor<void> {
     return found..sort();
   }
 
-  void declaration(AnnotatedNode node) {
-    if (!node.metadata.any(
-      (a) => a.name.toSource().startsWith('PythonStubs'),
-    )) {
-      return;
-    }
+  void check(AstNode node) {
     final manifest = read('hostgen.manifest.json');
     final stale = manifest == null
         ? ['missing manifest']
         : staleManifest(manifest, owners: owners(), read: read);
     if (stale.isNotEmpty) {
       rule.reportAtNode(
-        node.metadata.first,
+        node,
         diagnosticCode: MontyBindings.stale,
         arguments: [stale.join(', ')],
       );
     }
+  }
+
+  @override
+  void visitCompilationUnit(CompilationUnit node) {
+    final root = context.package?.root.path;
+    final unit = context.currentUnit;
+    if (root == null || unit == null) return;
+    if (node.declarations.any(
+      (declaration) => declaration.metadata.any(
+        (annotation) => annotation.name.toSource().startsWith('PythonStubs'),
+      ),
+    )) {
+      return;
+    }
+    final paths = unit.file.provider.pathContext;
+    final libraries = <String>{};
+    final manifest = read('hostgen.manifest.json');
+    if (manifest != null) {
+      try {
+        final saved = jsonDecode(manifest);
+        if (saved case {'outputs': final Map<String, Object?> outputs}) {
+          for (final path in outputs.keys) {
+            if (path.endsWith('.g.dart')) {
+              libraries.add(path.replaceFirst(RegExp(r'\.g\.dart$'), '.dart'));
+            }
+          }
+        }
+      } on FormatException {
+        // Configured libraries still receive invalid manifest diagnostics.
+      }
+    }
+    final source = read('pubspec.yaml');
+    Object? config;
+    if (source != null) {
+      try {
+        config = loadYaml(source);
+      } on YamlException {
+        // Saved libraries still receive pubspec freshness diagnostics.
+      }
+    }
+    if (config is YamlMap) {
+      final monty = config['dart_monty'];
+      if (monty is YamlMap) {
+        final modules = monty['hostgen'];
+        if (modules is YamlMap) {
+          for (final options in modules.values) {
+            if (options is YamlMap && options['library'] is String) {
+              libraries.add(options['library'] as String);
+            }
+          }
+        }
+      }
+    }
+    if (libraries.any(
+      (library) => paths.normalize(paths.join(root, library)) == unit.file.path,
+    )) {
+      check(node.declarations.firstOrNull ?? node);
+    }
+  }
+
+  void declaration(AnnotatedNode node) {
+    if (!node.metadata.any(
+      (a) => a.name.toSource().startsWith('PythonStubs'),
+    )) {
+      return;
+    }
+    check(node.metadata.first);
   }
 
   @override
@@ -162,7 +228,12 @@ class _Bindings extends SimpleAstVisitor<void> {
         case final value?) {
       final manifest = read('hostgen.manifest.json');
       if (manifest == null) return;
-      final saved = jsonDecode(manifest);
+      Object? saved;
+      try {
+        saved = jsonDecode(manifest);
+      } on FormatException {
+        return;
+      }
       if (saved case {'declaredNames': final List<Object?> names}) {
         if (names.contains(value)) {
           rule.reportAtNode(
