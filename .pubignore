@@ -1,0 +1,16 @@
+/.dart_tool/
+/.packages
+/build/
+/coverage/
+__pycache__/
+*.py[cod]
+.DS_Store
+/.seed-validation/
+/native/
+/plugin/
+/test/
+/tool/
+/AGENTS.md
+/LOG.md
+/pubspec.lock
+/pubspec_overrides.yaml

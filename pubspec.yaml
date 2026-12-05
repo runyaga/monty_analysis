@@ -1,6 +1,9 @@
 name: monty_analysis
-version: 0.160.0-dev.1
-description: Host binding generation and analysis for Dart consumers.
+version: 0.160.0
+description: Optional host binding generation, freshness checks, and analyzer support for dart_monty consumers.
+repository: https://github.com/runyaga/monty_analysis
+homepage: https://github.com/runyaga/monty_analysis
+issue_tracker: https://github.com/runyaga/monty_analysis/issues
 environment:
   sdk: ^3.14.0
 dependencies:
@@ -10,3 +13,5 @@ dependencies:
   path: ^1.9.0
 dev_dependencies:
   test: ^1.33.0
+executables:
+  hostgen:

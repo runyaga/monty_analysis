@@ -161,3 +161,174 @@ A shell glob lookup for telemetry sources exits 0 overall but reports an absent
 
 Only macOS arm64 native behavior is exercised here. This seed does not run
 consumer runtime tests against a published dart_monty 0.160.0 release.
+
+## 2026-12-05 A5 hosted packages
+
+Both packages target 0.160.0 with hosted dependencies and repository metadata.
+The plugin uses an unpublished parent-path override for development.
+Neither package depends on dart_monty.
+The root exports the hostgen executable for global activation.
+Archives exclude native sources, native assets, hooks, caches, tests, overrides, and lockfiles.
+The root archive also contains the plugin's source and package documentation.
+Pub applies ancestor ignore rules to nested packages, so excluding plugin/ hides its own publication files.
+
+The owner must confirm the MIT license choice before publication.
+The draft license text matches packages/dart_monty/LICENSE@65fbfebd1623d3f570b061a1cd8396c260fc2699 in dart_monty2.
+The metadata uses the origin URL, https://github.com/runyaga/monty_analysis, and the requested 0.160.0 versions.
+The repository needs public visibility before release, per the supplied handoff.
+
+The knowledge search uses two queries: monty_analysis hosted packages native checker distribution, and monty_analysis license repository version 0.160.0.
+The optional-tool and coordinated-release rules come from dart_monty2/docs/adr/NNNN-host-callable-declarations.md@65fbfebd1623d3f570b061a1cd8396c260fc2699.
+No prior decision found for this repository's license.
+
+| Directory | Command | Exit and result |
+| --- | --- | --- |
+| root | `dart --suppress-analytics pub get` | 0 |
+| plugin | `dart --suppress-analytics pub get` | 0, parent-path override |
+| root | `dart --suppress-analytics analyze` | 0, no issues |
+| plugin | `dart --suppress-analytics analyze` | 0, no issues |
+| root | `dart --suppress-analytics test` | 0, 8 pass, 1 native checker skip |
+| plugin | `dart --suppress-analytics test` | 0, 36 pass |
+| root | `python3 -m unittest discover -s test -p 'test_*.py' -v` | 0, 5 pass |
+| root | `dart --suppress-analytics format tool/check_packages.dart` | 0 |
+| root | `dart --suppress-analytics run tool/check_packages.dart` | 0, both package file sets pass |
+| root worktree | `dart --suppress-analytics pub publish --dry-run` | 65, modified-file warning |
+| plugin worktree | `dart --suppress-analytics pub publish --dry-run` | 65, modified-file and entrypoint-name warnings, override hint |
+| staged root archive | `dart --suppress-analytics pub publish --dry-run` | 0, hosted resolution, no warnings |
+| staged plugin archive | `dart --suppress-analytics pub publish --dry-run` | 69, hosted monty_analysis absent |
+| root | `git diff --check` | 0 |
+
+The package script stages pub's listed files outside Git and excludes overrides.
+It checks metadata, hosted constraints, required assets, and resolved runtime dependencies for native hooks.
+It accepts the plugin's hosted failure only when pub reports the absent monty_analysis package.
+It prints dry-run statuses and tails, with full logs in the system temporary directory.
+
+Root staged dry-run tail:
+
+```text
+Total compressed archive size: 25 KB.
+The server may enforce additional checks.
+
+Package has 0 warnings.
+```
+
+Plugin staged dry-run tail:
+
+```text
+Resolving dependencies...
+Because monty_analysis_plugin depends on monty_analysis any which doesn't exist (could not find package monty_analysis at https://pub.dev), version solving failed.
+```
+
+The plugin declares `monty_analysis: ^0.160.0`. The root package must reach pub.dev first.
+Hosted installed-consumer proof remains blocked by that missing package.
+The plugin requires lib/main.dart as its analyzer entrypoint, despite pub's library-name warning.
+The worktree remains uncommitted, as requested. No package publish or tag command runs.
+
+Initial dry runs report missing licenses and metadata before package preparation.
+An initial root ignore rule hides the nested plugin's files from its dry run.
+The final rules retain nested source files and preserve both publication file sets.
+The dependency resolver changes plugin/pubspec.lock during checks. Its tracked bytes remain unchanged in the final diff.
+
+## 2026-12-05 A5 review corrections
+
+The lockfile statement above is incorrect.
+The existing plugin lockfile diff changes monty_analysis from 0.160.0-dev.1 to 0.160.0.
+This change belongs in the proposed commit because the local override resolves the parent package at 0.160.0.
+Both archives exclude lockfiles.
+This task leaves all changes uncommitted.
+
+The root archive excludes plugin/ through the root .pubignore.
+The checker rejects any plugin path in the root archive.
+Pub's root file list contains 16 entries and no plugin paths.
+Pub applies ancestor ignores when the plugin belongs to the parent Git repository.
+The plugin worktree check sets GIT_CEILING_DIRECTORIES to the parent package directory.
+This boundary excludes ancestor ignores from the plugin check.
+The README includes the equivalent plugin dry-run command.
+An unscoped plugin dry run reports a hidden pubspec and missing package documents.
+
+The plugin keeps lib/main.dart as its analyzer entrypoint.
+The named library exports MontyPlugin and plugin from main.dart.
+Its dry run exits 0 with zero warnings and one override hint.
+The library-name warning clears.
+
+The cached analysis_server_plugin 0.3.22 pubspec pins analyzer to 14.3.0 at line 14.
+It accepts no other analyzer version from the declared major-version range.
+The plugin constraint is >=14.3.0 <14.3.1.
+An exact pin triggers pub's tight-constraint warning, while this range produces zero warnings.
+The framework's exact dependency still selects analyzer 14.3.0.
+The root tool retains its wider analyzer constraint.
+
+The plugin README states that the plugin depends on monty_analysis.
+Applications need no runtime dependency on the plugin or monty_analysis.
+Applications using dart_monty keep that runtime dependency.
+The root README splits the two reported long sentences.
+
+Every checked dry run requires exit 0 and an explicit zero-warning summary.
+Worktree validation failures produce FAILED and exit 65.
+An absent hosted monty_analysis produces BLOCKED_ON_PUBLISH and exit 69 when no other validation fails.
+Validation failures take precedence over publish blockers.
+Archive checks report their own status without claiming package validation passes.
+Regression tests cover warnings, missing summaries, override hints, dependency failures, and exit-code precedence.
+The checker suppresses analytics in child processes to prevent sandbox telemetry errors during pub's analyzer check.
+
+The knowledge searches use these queries:
+
+- monty_analysis hosted package validation publish G6
+- monty_analysis analyzer plugin dependency constraints
+
+No prior decision found for package validation statuses or analyzer constraints.
+The supplied handoff remains the authority for G6's zero-exit hosted dry runs.
+
+| Directory | Command | Exit and result |
+| --- | --- | --- |
+| plugin | `dart --suppress-analytics pub get` | 0, parent override at 0.160.0 |
+| root | `dart --suppress-analytics analyze` | 0, no issues |
+| plugin | `dart --suppress-analytics analyze` | 0, no issues |
+| root | `dart --suppress-analytics test` | 0, 12 pass, 1 native checker skip |
+| plugin | `dart --suppress-analytics test` | 0, 36 pass |
+| root | `python3 -m unittest discover -s test -p 'test_*.py' -v` | 0, 5 pass |
+| root | `dart --suppress-analytics run tool/check_packages.dart` | 65, root worktree warning and hosted plugin blocker |
+| root worktree | `dart --suppress-analytics pub publish --dry-run` | 65, 1 modified-file warning |
+| plugin worktree | `GIT_CEILING_DIRECTORIES="$PWD/.." dart --suppress-analytics pub publish --dry-run` | 0, 0 warnings, 1 override hint |
+| staged root archive | `dart --suppress-analytics pub publish --dry-run` | 0, 0 warnings |
+| staged plugin archive | `dart --suppress-analytics pub publish --dry-run` | 69, BLOCKED_ON_PUBLISH |
+
+The checker supplies DASH__SUPPRESS_ANALYTICS=true to all dry runs in this table.
+Full checker output: /tmp/a5-review-check-packages.log.
+Full dry-run logs: the system temporary directory, named a5-<package>-dry-run.log and a5-<package>-hosted-dry-run.log.
+
+Root worktree dry-run tail:
+
+```text
+The server may enforce additional checks.
+
+Package has 1 warning.
+```
+
+Plugin worktree dry-run tail:
+
+```text
+The server may enforce additional checks.
+
+Package has 0 warnings and 1 hint.
+```
+
+Root hosted archive dry-run tail:
+
+```text
+The server may enforce additional checks.
+
+Package has 0 warnings.
+```
+
+Plugin hosted archive dry-run tail:
+
+```text
+Resolving dependencies...
+
+Because monty_analysis_plugin depends on monty_analysis any which doesn't exist (could not find package monty_analysis at https://pub.dev), version solving failed.
+```
+
+G6 remains blocked until hosted monty_analysis resolves and both hosted dry runs exit 0.
+The root worktree warning requires a clean release checkout.
+No commit, publish, or tag command runs.

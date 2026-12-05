@@ -1,0 +1,3 @@
+dependency_overrides:
+  monty_analysis:
+    path: ..
