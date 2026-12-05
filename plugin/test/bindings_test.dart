@@ -143,6 +143,23 @@ void main() {
         await fixture.expectStale(source, inline, 'missing manifest');
       });
       if (!inline) {
+        for (final pubspec in {
+          'dart_monty removed': 'name: test\n',
+          'hostgen removed': 'name: test\ndart_monty: {}\n',
+          'module removed': 'name: test\ndart_monty:\n  hostgen: {}\n',
+          'invalid pubspec': 'name: [\n',
+        }.entries) {
+          test(pubspec.key, () async {
+            final source = fixture.prepare(inline);
+            fixture.newFile(fixture.testPackagePubspecPath, pubspec.value);
+            await fixture.expectStale(source, inline, 'inputs pubspec.yaml');
+          });
+        }
+        test('missing pubspec', () async {
+          final source = fixture.prepare(inline);
+          fixture.deleteFile(fixture.testPackagePubspecPath);
+          await fixture.expectStale(source, inline, 'inputs pubspec.yaml');
+        });
         test('relative configured library path', () async {
           final source = fixture.prepare(inline);
           final file = fixture.getFile(fixture.testPackagePubspecPath);

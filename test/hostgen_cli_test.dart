@@ -105,11 +105,31 @@ ${inline ? '' : '      library: lib/sample.dart\n      stubs: stubs/sample.pyi'}
       ) as Map<String, Object?>;
       final inputs = manifest['inputs'] as Map<String, Object?>;
       final outputs = manifest['outputs'] as Map<String, Object?>;
-      expect(
-        outputs.keys,
-        contains('hostgen/lib/sample/sample.agreement.json'),
-      );
-      expect(outputs.length, 7);
+      final requiredInputs = {
+        'pubspec.yaml': 'pubspec.yaml',
+        'pubspec.lock': 'pubspec.lock',
+        'lib/host_authoring.dart': 'lib/host_authoring.dart',
+        'lib/sample.dart': 'lib/sample.dart',
+        'lib/supplement.dart': 'lib/supplement.dart',
+        'stubs/helper.pyi': 'stubs/helper.pyi',
+        if (!inline) 'stubs/sample.pyi': 'stubs/sample.pyi',
+        '@monty_analysis/emit.py': 'tool/lib/src/hostgen/emit.py',
+        '@monty_analysis/hostgen.dart': 'tool/lib/src/hostgen/hostgen.dart',
+        '@monty_analysis/manifest.dart': 'tool/lib/src/hostgen/manifest.dart',
+        '@monty_analysis/pubspec.yaml': 'tool/pubspec.yaml',
+        '@monty_analysis/bin/hostgen.dart': 'tool/bin/hostgen.dart',
+      };
+      const requiredOutputs = {
+        'lib/sample.g.dart',
+        'hostgen/upstream-divergences.md',
+        'hostgen/lib/sample/sample.raw.pyi',
+        'hostgen/lib/sample/sample.narrowed.pyi',
+        'hostgen/lib/sample/sample.bare.pyi',
+        'hostgen/lib/sample/sample.declarations.json',
+        'hostgen/lib/sample/sample.agreement.json',
+      };
+      expect(inputs.keys, unorderedEquals(requiredInputs.keys));
+      expect(outputs.keys, unorderedEquals(requiredOutputs));
 
       Future<void> mutate(String path, String label) async {
         final before = file(path).existsSync()
@@ -126,17 +146,10 @@ ${inline ? '' : '      library: lib/sample.dart\n      stubs: stubs/sample.pyi'}
         }
       }
 
-      for (final path in inputs.keys) {
-        final actual = path.startsWith('@monty_analysis/')
-            ? 'tool/${switch (path) {
-                '@monty_analysis/bin/hostgen.dart' => 'bin/hostgen.dart',
-                '@monty_analysis/pubspec.yaml' => 'pubspec.yaml',
-                _ => 'lib/src/hostgen/${path.split('/').last}',
-              }}'
-            : path;
-        await mutate(actual, 'inputs $path');
+      for (final entry in requiredInputs.entries) {
+        await mutate(entry.value, 'inputs ${entry.key}');
       }
-      for (final path in outputs.keys) {
+      for (final path in requiredOutputs) {
         await mutate(path, 'outputs $path');
         final before = file(path).readAsStringSync();
         file(path).deleteSync();

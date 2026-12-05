@@ -144,29 +144,56 @@ class _Bindings extends SimpleAstVisitor<void> {
     final root = context.package?.root.path;
     final unit = context.currentUnit;
     if (root == null || unit == null) return;
-    final paths = unit.file.provider.pathContext;
-    final source = read('pubspec.yaml');
-    if (source == null) return;
-    Object? config;
-    try {
-      config = loadYaml(source);
-    } on YamlException {
+    if (node.declarations.any(
+      (declaration) => declaration.metadata.any(
+        (annotation) => annotation.name.toSource().startsWith('PythonStubs'),
+      ),
+    )) {
       return;
     }
-    if (config is! YamlMap) return;
-    final monty = config['dart_monty'];
-    if (monty is! YamlMap) return;
-    final modules = monty['hostgen'];
-    if (modules is! YamlMap) return;
-    for (final options in modules.values) {
-      if (options is YamlMap) {
-        final library = options['library'];
-        if (library is String &&
-            paths.normalize(paths.join(root, library)) == unit.file.path) {
-          check(node.declarations.firstOrNull ?? node);
-          return;
+    final paths = unit.file.provider.pathContext;
+    final libraries = <String>{};
+    final manifest = read('hostgen.manifest.json');
+    if (manifest != null) {
+      try {
+        final saved = jsonDecode(manifest);
+        if (saved case {'outputs': final Map<String, Object?> outputs}) {
+          for (final path in outputs.keys) {
+            if (path.endsWith('.g.dart')) {
+              libraries.add(path.replaceFirst(RegExp(r'\.g\.dart$'), '.dart'));
+            }
+          }
+        }
+      } on FormatException {
+        // Configured libraries still receive invalid manifest diagnostics.
+      }
+    }
+    final source = read('pubspec.yaml');
+    Object? config;
+    if (source != null) {
+      try {
+        config = loadYaml(source);
+      } on YamlException {
+        // Saved libraries still receive pubspec freshness diagnostics.
+      }
+    }
+    if (config is YamlMap) {
+      final monty = config['dart_monty'];
+      if (monty is YamlMap) {
+        final modules = monty['hostgen'];
+        if (modules is YamlMap) {
+          for (final options in modules.values) {
+            if (options is YamlMap && options['library'] is String) {
+              libraries.add(options['library'] as String);
+            }
+          }
         }
       }
+    }
+    if (libraries.any(
+      (library) => paths.normalize(paths.join(root, library)) == unit.file.path,
+    )) {
+      check(node.declarations.firstOrNull ?? node);
     }
   }
 
