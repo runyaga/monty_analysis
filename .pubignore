@@ -7,6 +7,7 @@ __pycache__/
 .DS_Store
 /.seed-validation/
 /native/
+/plugin/
 /test/
 /tool/
 /AGENTS.md

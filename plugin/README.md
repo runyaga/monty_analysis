@@ -21,8 +21,9 @@ Run analysis from the application directory:
 dart analyze
 ```
 
-The plugin resolves its hosted dependencies separately from the application.
-It does not require a runtime dependency on `monty_analysis` or `dart_monty`.
+The plugin depends on `monty_analysis` and resolves its hosted dependencies separately from the application.
+The application needs no runtime dependency on `monty_analysis` or the plugin.
+Applications using `dart_monty` keep it in their runtime dependencies.
 See the [analyzer plugin guide](https://dart.dev/tools/analyzer-plugins) for configuration details.
 
 ## Generate and check bindings

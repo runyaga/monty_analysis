@@ -5,15 +5,16 @@ This repository is its own work stream and targets the `dart_monty` 0.160.0
 release, as directed in [dart_monty2 issue #915](https://github.com/runyaga/dart_monty2/issues/915).
 The package version is `0.160.0`. Dart 3.14 or later is required.
 
-`dart_monty` never depends on `monty_analysis`. Applications that use
-`dart_monty` do not need this package, its analyzer dependencies, Python,
-or the native checker unless they choose these development tools.
+`dart_monty` never depends on `monty_analysis`.
+Applications can use `dart_monty` without these development tools.
+These tools bring their own analyzer dependencies.
+Generation requires Python, while freshness checks do not.
 
 ## Tools
 
-- `hostgen` reads `@PythonStubs` declarations or `.pyi` files and generates
-  typed Dart host bindings, Python signature presentations, and declaration
-  and agreement artifacts. It records input and output hashes in
+- `hostgen` reads `@PythonStubs` declarations or `.pyi` files.
+  It generates typed Dart host bindings, Python signature presentations, and declaration and agreement artifacts.
+  It records input and output hashes in
   `hostgen.manifest.json`.
 - `hostgen --check` checks the manifest for stale bindings. It does not
   require Python and does not regenerate files.
@@ -117,8 +118,14 @@ The plugin's local `pubspec_overrides.yaml` selects the parent checkout for deve
 Published archives exclude overrides and use hosted dependencies.
 The package check validates pub's file lists, metadata, and resolved runtime dependencies.
 It prints each dry-run status and output tail. Publish `monty_analysis` before `monty_analysis_plugin`.
+Every dry run requires exit 0 and zero warnings.
+An absent hosted tool produces `BLOCKED_ON_PUBLISH` and exit 69.
+Other validation failures produce `FAILED` and exit 65, including worktree warnings.
+The root archive excludes `plugin/`.
+Pub also applies this exclusion to plugin dry runs inside the repository.
+The checker uses `GIT_CEILING_DIRECTORIES` for the plugin's worktree check to prevent ancestor ignore rules.
 
 ```sh
 dart pub publish --dry-run
-(cd plugin && dart pub publish --dry-run)
+(cd plugin && GIT_CEILING_DIRECTORIES="$PWD/.." dart pub publish --dry-run)
 ```

@@ -10,8 +10,50 @@ void require(bool condition, String message) {
 YamlMap pubspec(String directory) =>
     loadYaml(File('$directory/pubspec.yaml').readAsStringSync()) as YamlMap;
 
+enum PublishStatus { passed, blockedOnPublish, failed }
+
+int packageCheckExitCode(Iterable<PublishStatus> statuses) {
+  if (statuses.contains(PublishStatus.failed)) return 65;
+  if (statuses.contains(PublishStatus.blockedOnPublish)) return 69;
+  return 0;
+}
+
+PublishStatus publishStatus(String name, int code, String output) {
+  final warningCounts = RegExp(r'Package has (\d+) warnings?\b')
+      .allMatches(output)
+      .map((match) => int.parse(match[1]!));
+  if (warningCounts.any((count) => count != 0) ||
+      output.contains('potential issue') ||
+      output.contains('Package validation found the following errors') ||
+      RegExp(r'Package validation found the following \d+ errors?')
+          .hasMatch(output)) {
+    return PublishStatus.failed;
+  }
+  if (code == 0 && warningCounts.contains(0)) return PublishStatus.passed;
+  if (name == 'monty_analysis_plugin' &&
+      code == 69 &&
+      output.contains('could not find package monty_analysis at ') &&
+      output.contains('version solving failed')) {
+    return PublishStatus.blockedOnPublish;
+  }
+  return PublishStatus.failed;
+}
+
 Future<void> main() async {
   final root = File.fromUri(Platform.script).parent.parent.path;
+  final statuses = <PublishStatus>[];
+  void record(String label, PublishStatus status) {
+    statuses.add(status);
+    switch (status) {
+      case PublishStatus.passed:
+        stdout.writeln('$label: PASSED (zero warnings).');
+      case PublishStatus.blockedOnPublish:
+        stdout.writeln('$label: BLOCKED_ON_PUBLISH (monty_analysis absent).');
+      case PublishStatus.failed:
+        stderr.writeln('$label: FAILED (exit 0 and zero warnings required).');
+    }
+  }
+
   for (final directory in [root, '$root/plugin']) {
     final spec = pubspec(directory);
     final name = spec['name'] as String;
@@ -80,7 +122,12 @@ Future<void> main() async {
       Platform.resolvedExecutable,
       ['--suppress-analytics', 'pub', 'publish', '--dry-run'],
       workingDirectory: directory,
-      environment: {'TERM': 'dumb', 'NO_COLOR': '1'},
+      environment: {
+        'TERM': 'dumb',
+        'NO_COLOR': '1',
+        'DASH__SUPPRESS_ANALYTICS': 'true',
+        if (directory != root) 'GIT_CEILING_DIRECTORIES': root,
+      },
     );
     final output = '${result.stdout}\n${result.stderr}';
     final report = File('${Directory.systemTemp.path}/a5-$name-dry-run.log');
@@ -89,6 +136,7 @@ Future<void> main() async {
     stdout.writeln(
       output.split('\n').reversed.take(24).toList().reversed.join('\n'),
     );
+    record('$name worktree', publishStatus(name, result.exitCode, output));
 
     final paths = <String>{};
     final parents = <String>[];
@@ -118,11 +166,15 @@ Future<void> main() async {
             'lib/src/hostgen/hostgen.dart',
             'lib/src/hostgen/manifest.dart',
           ]
-        : ['lib/main.dart'];
+        : ['lib/main.dart', 'lib/monty_analysis_plugin.dart'];
     for (final asset in assets) {
       require(paths.contains(asset), '$name archive lacks $asset');
     }
     for (final path in paths) {
+      require(
+        directory != root || (path != 'plugin' && !path.startsWith('plugin/')),
+        '$name includes the plugin package: $path',
+      );
       require(
         !RegExp(
           r'(^|/)(native|hook|hooks|build|coverage|\.dart_tool|__pycache__|test|tool)(/|$)',
@@ -135,9 +187,7 @@ Future<void> main() async {
       );
       require(!path.endsWith('pubspec.lock'), '$name includes a lockfile');
     }
-    stdout.writeln(
-      '$name package checks pass (${paths.length} archive entries).',
-    );
+    stdout.writeln('$name archive checks pass (${paths.length} entries).');
 
     final staged = Directory.systemTemp.createTempSync('a5-hosted-$name-');
     try {
@@ -148,12 +198,16 @@ Future<void> main() async {
         target.parent.createSync(recursive: true);
         source.copySync(target.path);
       }
-      final hosted = await Process.run(Platform.resolvedExecutable, [
-        '--suppress-analytics',
-        'pub',
-        'publish',
-        '--dry-run',
-      ], workingDirectory: staged.path);
+      final hosted = await Process.run(
+        Platform.resolvedExecutable,
+        ['--suppress-analytics', 'pub', 'publish', '--dry-run'],
+        workingDirectory: staged.path,
+        environment: {
+          'TERM': 'dumb',
+          'NO_COLOR': '1',
+          'DASH__SUPPRESS_ANALYTICS': 'true',
+        },
+      );
       final hostedOutput = '${hosted.stdout}\n${hosted.stderr}';
       File('${Directory.systemTemp.path}/a5-$name-hosted-dry-run.log')
           .writeAsStringSync(hostedOutput);
@@ -161,18 +215,20 @@ Future<void> main() async {
       stdout.writeln(
         hostedOutput.split('\n').reversed.take(16).toList().reversed.join('\n'),
       );
-      final unpublishedTool =
-          name == 'monty_analysis_plugin' &&
-          hosted.exitCode == 69 &&
-          hostedOutput.contains(
-            'could not find package monty_analysis at https://pub.dev',
-          );
-      require(
-        hosted.exitCode == 0 || unpublishedTool,
-        '$name hosted validation fails: $hostedOutput',
+      record(
+        '$name hosted',
+        publishStatus(name, hosted.exitCode, hostedOutput),
       );
     } finally {
       staged.deleteSync(recursive: true);
     }
   }
+  exitCode = packageCheckExitCode(statuses);
+  stdout.writeln(
+    exitCode == 65
+        ? 'FAILED: package validation requires exit 0 and zero warnings.'
+        : exitCode == 69
+        ? 'BLOCKED_ON_PUBLISH: publish monty_analysis before the plugin.'
+        : 'PASSED: both packages pass every dry run with zero warnings.',
+  );
 }
