@@ -996,3 +996,55 @@ One Dart test skips because the optional native checker asset is absent.
 README documents the nominal and Python identifier restrictions.
 Generated fixtures and manifests match the supported surface.
 No files are staged or committed. No files in dart_monty2 are edited.
+
+## Shadowed generated annotation names
+
+Date: 2026-12-06
+
+Runtime checkout is 8d5e6de251a9eb7361eb478c1211411636b8ffbd.
+Runtime annotation roots end before the first `[` or ` | `.
+The shadow check rejects roots present in the frozen local namespace.
+It visits child descriptors, except Literal bases, and visits callable results.
+A nonfinite float Literal also references `float`, regardless of its outer root.
+The renderer emits `float("inf")`, `float("-inf")` and `float("nan")`.
+The Literal constructor accepts infinities and rejects NaN.
+Sources: packages/dart_monty/lib/src/protocol/declarations/host_declaration_validation.dart@8d5e6de251a9eb7361eb478c1211411636b8ffbd
+and packages/dart_monty/lib/src/protocol/declarations/host_type_kind.dart@8d5e6de251a9eb7361eb478c1211411636b8ffbd.
+
+Hostgen collects source and runtime annotation references after alias expansion.
+References include container names, typing names, nullable None and the float call used for infinite Literals.
+Function names, type aliases and conflicting import bindings receive source-located rejection errors with rename instructions.
+Literal values retain their literal spelling in agreement calls, so infinity uses a numeric expression.
+NaN Literals receive a generation error with instructions to use float.
+
+The construction probe crosses all requested builtin function names with direct and aliased annotations.
+Both registration modes and declaration forms receive these cases.
+Accepted cases construct, bind, call every function and check declared hints in runtime sessions.
+Finite float Literals and string values containing builtin names retain acceptance where the runtime permits them.
+Positive and negative infinite Literals pass runtime calls and hint checks without shadowing.
+Unit regressions cover nested types, typing names, alias bindings, import bindings, None and NaN.
+Generated consumer fingerprints match the emitter.
+
+Acceptance tails:
+
+```text
+$ python3 -m unittest discover -s test -p 'test*.py'
+Ran 97 tests in 37.231s
+OK
+
+$ MONTY_ANALYSIS_REQUIRE_RUNTIME=1 python3 test/fixtures/runtime_consumer/verify.py
+PASS: 2172 generated raw, narrowed and bare stubs pass runtime scanning
+PASS: 724 generated cases construct, bind, call and check declared hints for every function
+PASS: 592 adversarial identifier spellings with defaults and variadics in both forms and registration modes
+PASS: generated sync callback rejects Future<int>
+
+$ dart --suppress-analytics analyze --fatal-infos
+Analyzing monty_analysis-h5...
+No issues found!
+
+$ dart --suppress-analytics test
+00:17 +12 ~1: All tests passed!
+```
+
+The optional native checker asset is absent, so one Dart test skips.
+No files are staged or committed. The dart_monty2 checkout remains untouched.

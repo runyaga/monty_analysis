@@ -366,6 +366,8 @@ class Lowering:
                 self.error(annotation, 'Literal requires a nonempty set of scalar values')
             if type(values[0]) is int and any(abs(value) >= 10 ** 4300 for value in values):
                 self.error(annotation, 'Literal integers exceed 4300 decimal digits. Use int instead')
+            if any(isinstance(value, float) and math.isnan(value) for value in values):
+                self.error(annotation, 'NaN literals are unsupported by the runtime. Use float instead')
             return
         for child in children:
             self.validate_type_constraints(child)
@@ -816,6 +818,39 @@ class Lowering:
         lines += self.emit_scalar_registration(entries, base, self.job['name'], ast.get_docstring(self.tree))
         return self.checked_output('// ignore_for_file: unused_element\n' + '\n'.join(lines))
 
+    def annotation_names(self, annotation):
+        """Collect source and runtime annotation references after alias expansion."""
+        resolved = self.resolve(annotation)
+        shape, children = self.type_parts(resolved)
+        names = set()
+        if shape == 'Literal':
+            names.add('Literal')
+            for child in children:
+                value = ast.literal_eval(child)
+                if isinstance(value, float) and not math.isfinite(value):
+                    names.add('float')
+                if value is None:
+                    names.add('None')
+                if isinstance(value, bool):
+                    names.add('True' if value else 'False')
+        else:
+            if shape == 'nullable':
+                names.add('None')
+            elif shape not in ('union', 'HostOptional'):
+                names.add(shape)
+            for child in children:
+                names.update(self.annotation_names(child))
+        # Source stubs retain typing spellings that runtime descriptors normalize.
+        if isinstance(resolved, ast.Subscript):
+            root = resolved.value
+            while isinstance(root, ast.Attribute):
+                root = root.value
+            if isinstance(root, ast.Name):
+                names.add(root.id)
+        elif isinstance(resolved, ast.Name):
+            names.add(resolved.id)
+        return names
+
     def emit(self):
         for node in ast.walk(self.tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -825,19 +860,25 @@ class Lowering:
         scalar_functions = self.scalar_functions()
         self.context = ''
         if scalar_functions is not None:
-            names = {fn.name for fn in scalar_functions}
+            function_names = {fn.name for fn in scalar_functions}
+            names = function_names | set(self.aliases)
+            runtime_names = {'int', 'float', 'str', 'bool', 'bytes', 'list', 'dict', 'set', 'tuple',
+                             'object', 'type', 'Any', 'Literal', 'Optional', 'Union', 'Callable', 'typing'}
+            names.update(local for local, (module, name) in self.imports.items()
+                         if local in runtime_names and
+                         (local != name or module not in ('typing', 'typing_extensions', 'collections.abc')))
+            names.update(local for local, module in self.module_imports.items()
+                         if local in runtime_names - {'typing'}
+                         or (local == 'typing' and module != 'typing'))
             def check_hint(annotation):
-                shape, children = self.type_parts(annotation)
-                root = shape
-                if shape not in ('nullable', 'union', 'HostOptional') and root in names:
-                    self.error(annotation, f'function {root} shadows a declared annotation. Rename that function')
-                if shape != 'Literal':
-                    for child in children:
-                        check_hint(child)
+                for root in sorted(self.annotation_names(annotation) & names):
+                    self.error(annotation, f'name {root} shadows a declared annotation reference. Rename that declaration or import alias')
             for fn in scalar_functions:
                 for arg, _, _ in self.scalar_parameters(fn):
                     check_hint(arg.annotation)
                 check_hint(fn.returns)
+            for annotation in self.aliases.values():
+                check_hint(annotation)
         if scalar_functions is not None:
             return self.emit_scalars(scalar_functions)
         self.error(self.tree, 'unsupported contract. Use hand-written declarations for this surface')
@@ -937,7 +978,7 @@ def agreement_probes(job, nominal_values=None):
         if shape in ('union', 'HostOptional'):
             return sample(children[0])
         if shape == 'Literal':
-            return repr(ast.literal_eval(children[0]))
+            return ast.unparse(children[0])
         if any(sample(child) is None for child in children):
             return None
         if shape == 'tuple':

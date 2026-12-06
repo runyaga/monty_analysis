@@ -59,7 +59,7 @@ def expected_result(lowering, annotation):
     if shape in ('list', 'set', 'dict'):
         return {'list': '[]', 'set': 'set()', 'dict': '{}'}[shape]
     if shape == 'Literal':
-        return repr(ast.literal_eval(children[0]))
+        return ast.unparse(children[0])
     return {'int': '1', 'float': '1.5', 'str': "'x'", 'bytes': "b'x'", 'bool': 'True'}[shape]
 
 
@@ -136,6 +136,34 @@ def verify_construction(repo, root, runtime, run):
                                inline=True, form='functions', integers=policy,
                                codecs={'Token': {'type': 'Token', 'member': 'codec'}})
                     emitter.Lowering(job).emit()
+        # Builtin declarations cross source and rendered annotation references.
+        for inline in (True, False):
+            for form in ('functions', 'class'):
+                cases = [(name, annotation) for name, annotation in (
+                    ('float', 'float'), ('int', 'int'), ('str', 'str'), ('bool', 'bool'),
+                    ('list', 'list[int]'), ('dict', 'dict[str, int]'), ('set', 'set[int]'),
+                    ('tuple', 'tuple[int]'), ('bytes', 'bytes'), ('object', 'object'),
+                    ('type', 'type'), ('len', 'len'))]
+                cases += [('float', value) for value in ('Literal[1e999]', 'Literal[-1e999]',
+                          'list[Literal[1e999]]', 'Literal[1.5]', 'Literal["float"]')]
+                cases += [('len', 'int'), ('type', 'str'), ('object', 'bytes')]
+                for name, annotation in cases:
+                    for aliased in (False, True):
+                        source = 'from typing import Literal, TypeAlias\n'
+                        if aliased:
+                            source += f'T: TypeAlias = {annotation}\n'
+                        source += f'def {name}() -> None: ...\ndef f(x: {"T" if aliased else annotation}) -> None: ...'
+                        job = dict(name='shadow_probe', library='probe.dart', source_path='shadow.pyi',
+                                   source=source, inline=inline, form=form)
+                        try:
+                            emitter.Lowering(job).emit()
+                        except ValueError as error:
+                            assert any(text in str(error) for text in (
+                                'shadows', 'unsupported parameter type', 'object has no runtime descriptor')), str(error)
+                for annotation in ('Literal[1e999]', 'Literal[-1e999]'):
+                    emitter.Lowering(dict(name='infinity_probe', library='probe.dart',
+                        source_path='infinity.pyi', source='from typing import Literal\n' +
+                        f'def f(x: {annotation}) -> None: ...', inline=inline, form=form)).emit()
         identifiers = load(root / 'identifier_probe.py', 'identifier_cases')
         count = identifiers.generate_identifiers(emitter, runtime)
         # Every dotted position crosses runtime validation and public filtering.

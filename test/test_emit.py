@@ -709,6 +709,37 @@ class RecursiveDeclarationTest(unittest.TestCase):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'shadows a declared annotation.*Rename'):
                 emit.Lowering(job).emit()
 
+    def test_rendered_annotation_names(self):
+        cases = [('float', 'Literal[1e999]'), ('float', 'list[Literal[-1e999]]'),
+                 ('str', 'dict[int, str | None]'), ('Any', 'Any'),
+                 ('Optional', 'Optional[int]'), ('Literal', 'Literal["int"]')]
+        for name, annotation in cases:
+            job = dict(name='sample', library='sample.dart', source_path='sample.pyi',
+                source='from typing import Any, Literal, Optional, TypeAlias\n' +
+                       f'def {name}() -> None: ...\nT: TypeAlias = {annotation}\n' +
+                       'def f(x: T) -> None: ...', inline=False, form='functions')
+            with self.subTest(name=name), self.assertRaisesRegex(
+                    ValueError, 'shadows a declared annotation.*Rename'):
+                emit.Lowering(job).emit()
+        for declaration in ('float: TypeAlias = int', 'import math as float',
+                            'from typing import Any as float'):
+            with self.subTest(declaration=declaration), self.assertRaisesRegex(ValueError, 'name float shadows.*Rename'):
+                emit.Lowering(dict(name='sample', library='sample.dart', source_path='sample.pyi',
+                    source='from typing import Literal, TypeAlias\n' + declaration + '\n'
+                           'def f(x: Literal[1e999]) -> None: ...', inline=False, form='functions')).emit()
+        lowering = emit.Lowering(dict(name='sample', library='sample.dart', source_path='sample.pyi',
+            source='from typing import Literal\ndef f(x: Literal[1e999]) -> None: ...',
+            inline=False, form='functions'))
+        self.assertIn('double.infinity', lowering.emit())
+        self.assertEqual(lowering.annotation_names(ast.parse('Literal[None]', mode='eval').body),
+                         {'Literal', 'None'})
+        self.assertEqual(lowering.annotation_names(ast.parse('Literal["float"]', mode='eval').body),
+                         {'Literal'})
+        literal = lowering.tree.body[1].args.args[0].annotation.slice
+        literal.value = float('nan')
+        with self.assertRaisesRegex(ValueError, 'NaN literals.*Use float'):
+            lowering.emit()
+
     def test_nominal_codec_supplements(self):
         for inline in (True, False):
             for form in ('functions', 'class'):
