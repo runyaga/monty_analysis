@@ -45,6 +45,33 @@ final _$SurfaceLaterShape = HostCallableShape(
   result: _$SurfaceLaterSignature.shape.result,
   isAsync: true,
 );
+final class _$SurfaceMapArgs {
+  const _$SurfaceMapArgs();
+}
+final _$SurfaceMapSignature = HostSignature.empty().returns(HostTypes.intValue);
+final _$SurfaceMapShape = HostCallableShape(
+  parameters: _$SurfaceMapSignature.shape.parameters,
+  result: _$SurfaceMapSignature.shape.result,
+  isAsync: false,
+);
+final class _$SurfaceListArgs {
+  const _$SurfaceListArgs();
+}
+final _$SurfaceListSignature = HostSignature.empty().returns(HostTypes.intValue);
+final _$SurfaceListShape = HostCallableShape(
+  parameters: _$SurfaceListSignature.shape.parameters,
+  result: _$SurfaceListSignature.shape.result,
+  isAsync: false,
+);
+final class _$SurfaceHostTypeArgs {
+  const _$SurfaceHostTypeArgs();
+}
+final _$SurfaceHostTypeSignature = HostSignature.empty().returns(HostTypes.intValue);
+final _$SurfaceHostTypeShape = HostCallableShape(
+  parameters: _$SurfaceHostTypeSignature.shape.parameters,
+  result: _$SurfaceHostTypeSignature.shape.result,
+  isAsync: false,
+);
 abstract interface class _$SurfaceDeclaration {
   String get name;
   String? get docs;
@@ -102,16 +129,61 @@ final class _$SurfaceLaterDeclaration implements _$SurfaceDeclaration {
   HostSignature<(), Uint8List> get signature => _$SurfaceLaterSignature;
   _$SurfaceLaterArgs arguments(() value) => _$SurfaceLaterArgs();
 }
+final class _$SurfaceMapDeclaration implements _$SurfaceDeclaration {
+  const _$SurfaceMapDeclaration(this.callback);
+  @override
+  String get name => 'Map';
+  @override
+  String? get docs => null;
+  @override
+  HostCallableShape get shape => _$SurfaceMapShape;
+  final int Function(_$SurfaceMapArgs args) callback;
+  int call(_$SurfaceMapArgs args) => callback(args);
+  HostSignature<(), int> get signature => _$SurfaceMapSignature;
+  _$SurfaceMapArgs arguments(() value) => _$SurfaceMapArgs();
+}
+final class _$SurfaceListDeclaration implements _$SurfaceDeclaration {
+  const _$SurfaceListDeclaration(this.callback);
+  @override
+  String get name => 'List';
+  @override
+  String? get docs => null;
+  @override
+  HostCallableShape get shape => _$SurfaceListShape;
+  final int Function(_$SurfaceListArgs args) callback;
+  int call(_$SurfaceListArgs args) => callback(args);
+  HostSignature<(), int> get signature => _$SurfaceListSignature;
+  _$SurfaceListArgs arguments(() value) => _$SurfaceListArgs();
+}
+final class _$SurfaceHostTypeDeclaration implements _$SurfaceDeclaration {
+  const _$SurfaceHostTypeDeclaration(this.callback);
+  @override
+  String get name => 'HostType';
+  @override
+  String? get docs => null;
+  @override
+  HostCallableShape get shape => _$SurfaceHostTypeShape;
+  final int Function(_$SurfaceHostTypeArgs args) callback;
+  int call(_$SurfaceHostTypeArgs args) => callback(args);
+  HostSignature<(), int> get signature => _$SurfaceHostTypeSignature;
+  _$SurfaceHostTypeArgs arguments(() value) => _$SurfaceHostTypeArgs();
+}
 Map<String, _$SurfaceDeclaration> _$surfaceFunctions({
-  required String Function(_$SurfaceGreetArgs args) greet,
-  required () Function(_$SurfaceScalarArgs args) scalar,
-  required int Function(_$SurfaceIdentityArgs args) identity,
-  required Future<Uint8List> Function(_$SurfaceLaterArgs args) later,
+  required String Function(_$SurfaceGreetArgs args) $greet,
+  required () Function(_$SurfaceScalarArgs args) $scalar,
+  required int Function(_$SurfaceIdentityArgs args) $identity,
+  required Future<Uint8List> Function(_$SurfaceLaterArgs args) $later,
+  required int Function(_$SurfaceMapArgs args) $Map,
+  required int Function(_$SurfaceListArgs args) $List,
+  required int Function(_$SurfaceHostTypeArgs args) $HostType,
 }) {
   return Map.unmodifiable({
-    'greet': _$SurfaceGreetDeclaration(greet),
-    'scalar': _$SurfaceScalarDeclaration(scalar),
-    'identity': _$SurfaceIdentityDeclaration(identity),
-    'later': _$SurfaceLaterDeclaration(later),
+    'greet': _$SurfaceGreetDeclaration($greet),
+    'scalar': _$SurfaceScalarDeclaration($scalar),
+    'identity': _$SurfaceIdentityDeclaration($identity),
+    'later': _$SurfaceLaterDeclaration($later),
+    'Map': _$SurfaceMapDeclaration($Map),
+    'List': _$SurfaceListDeclaration($List),
+    'HostType': _$SurfaceHostTypeDeclaration($HostType),
   });
 }

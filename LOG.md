@@ -492,3 +492,32 @@ Commands and output tails:
 - `git diff --check`: exit 0, no output.
 
 This task creates no commit and edits no dart_monty2 files.
+
+## A1 group 1 round-4 review fixes (2026-12-05)
+
+Scalar factory callback parameters use a $ prefix to avoid shadowing imported Dart and runtime identifiers.
+Both free-function and module fixtures compile and call Map, List and HostType callbacks.
+Both scalar goldens match the generated output.
+The negative analyzer snippet starts on a new line after the generated code.
+Sandbox module names remain reserved for jobs that register a module.
+Regression tests allow every sandbox name for inline scalar and deferred jobs.
+
+Commands and output tails:
+
+- `python3 -m unittest discover -s test -p 'test*.py'`: exit 0.
+  Tail: `Ran 30 tests in 3.056s`, `OK`.
+- `python3 test/fixtures/runtime_consumer/verify.py`: exit 0.
+  Tail: `PASS: analyzer rejects generated sync callback returning Future<BigInt> (class)`.
+  Output: `PASS: Map, List, and HostType callbacks compile and run in both factories`.
+- `dart --suppress-analytics analyze --fatal-infos`: exit 0.
+  Tail: `Analyzing monty_analysis-a1...`, `No issues found!`.
+- `dart --suppress-analytics test`: exit 0.
+  Tail: `00:15 +12 ~1: All tests passed!`.
+  The native checker test skips because its native asset is absent.
+- `git diff --check`: exit 0, no output.
+
+An initial overlapping pair of consumer runs shared temporary files and caused one Python suite failure.
+The Python suite and standalone consumer pass when run sequentially.
+
+Generated scalar factory callers must use prefixed labels, such as $greet.
+This task creates no commit and edits no dart_monty2 files.

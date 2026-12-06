@@ -45,6 +45,33 @@ final _$ModuleLaterShape = HostCallableShape(
   result: _$ModuleLaterSignature.shape.result,
   isAsync: true,
 );
+final class _$ModuleMapArgs {
+  const _$ModuleMapArgs();
+}
+final _$ModuleMapSignature = HostSignature.empty().returns(HostTypes.intValue);
+final _$ModuleMapShape = HostCallableShape(
+  parameters: _$ModuleMapSignature.shape.parameters,
+  result: _$ModuleMapSignature.shape.result,
+  isAsync: false,
+);
+final class _$ModuleListArgs {
+  const _$ModuleListArgs();
+}
+final _$ModuleListSignature = HostSignature.empty().returns(HostTypes.intValue);
+final _$ModuleListShape = HostCallableShape(
+  parameters: _$ModuleListSignature.shape.parameters,
+  result: _$ModuleListSignature.shape.result,
+  isAsync: false,
+);
+final class _$ModuleHostTypeArgs {
+  const _$ModuleHostTypeArgs();
+}
+final _$ModuleHostTypeSignature = HostSignature.empty().returns(HostTypes.intValue);
+final _$ModuleHostTypeShape = HostCallableShape(
+  parameters: _$ModuleHostTypeSignature.shape.parameters,
+  result: _$ModuleHostTypeSignature.shape.result,
+  isAsync: false,
+);
 abstract interface class _$ModuleDeclaration {
   String get name;
   String? get docs;
@@ -102,6 +129,45 @@ final class _$ModuleLaterDeclaration implements _$ModuleDeclaration {
   HostSignature<(), Uint8List> get signature => _$ModuleLaterSignature;
   _$ModuleLaterArgs arguments(() value) => _$ModuleLaterArgs();
 }
+final class _$ModuleMapDeclaration implements _$ModuleDeclaration {
+  const _$ModuleMapDeclaration(this.callback);
+  @override
+  String get name => 'Map';
+  @override
+  String? get docs => null;
+  @override
+  HostCallableShape get shape => _$ModuleMapShape;
+  final int Function(_$ModuleMapArgs args) callback;
+  int call(_$ModuleMapArgs args) => callback(args);
+  HostSignature<(), int> get signature => _$ModuleMapSignature;
+  _$ModuleMapArgs arguments(() value) => _$ModuleMapArgs();
+}
+final class _$ModuleListDeclaration implements _$ModuleDeclaration {
+  const _$ModuleListDeclaration(this.callback);
+  @override
+  String get name => 'List';
+  @override
+  String? get docs => null;
+  @override
+  HostCallableShape get shape => _$ModuleListShape;
+  final int Function(_$ModuleListArgs args) callback;
+  int call(_$ModuleListArgs args) => callback(args);
+  HostSignature<(), int> get signature => _$ModuleListSignature;
+  _$ModuleListArgs arguments(() value) => _$ModuleListArgs();
+}
+final class _$ModuleHostTypeDeclaration implements _$ModuleDeclaration {
+  const _$ModuleHostTypeDeclaration(this.callback);
+  @override
+  String get name => 'HostType';
+  @override
+  String? get docs => null;
+  @override
+  HostCallableShape get shape => _$ModuleHostTypeShape;
+  final int Function(_$ModuleHostTypeArgs args) callback;
+  int call(_$ModuleHostTypeArgs args) => callback(args);
+  HostSignature<(), int> get signature => _$ModuleHostTypeSignature;
+  _$ModuleHostTypeArgs arguments(() value) => _$ModuleHostTypeArgs();
+}
 final class _$ModuleModuleDeclarations {
   const _$ModuleModuleDeclarations(this.functions);
   String get name => 'module';
@@ -109,15 +175,21 @@ final class _$ModuleModuleDeclarations {
   final Map<String, _$ModuleDeclaration> functions;
 }
 _$ModuleModuleDeclarations _$moduleModule({
-  required String Function(_$ModuleGreetArgs args) greet,
-  required () Function(_$ModuleScalarArgs args) scalar,
-  required int Function(_$ModuleIdentityArgs args) identity,
-  required Future<Uint8List> Function(_$ModuleLaterArgs args) later,
+  required String Function(_$ModuleGreetArgs args) $greet,
+  required () Function(_$ModuleScalarArgs args) $scalar,
+  required int Function(_$ModuleIdentityArgs args) $identity,
+  required Future<Uint8List> Function(_$ModuleLaterArgs args) $later,
+  required int Function(_$ModuleMapArgs args) $Map,
+  required int Function(_$ModuleListArgs args) $List,
+  required int Function(_$ModuleHostTypeArgs args) $HostType,
 }) {
   return _$ModuleModuleDeclarations(Map.unmodifiable({
-    'greet': _$ModuleGreetDeclaration(greet),
-    'scalar': _$ModuleScalarDeclaration(scalar),
-    'identity': _$ModuleIdentityDeclaration(identity),
-    'later': _$ModuleLaterDeclaration(later),
+    'greet': _$ModuleGreetDeclaration($greet),
+    'scalar': _$ModuleScalarDeclaration($scalar),
+    'identity': _$ModuleIdentityDeclaration($identity),
+    'later': _$ModuleLaterDeclaration($later),
+    'Map': _$ModuleMapDeclaration($Map),
+    'List': _$ModuleListDeclaration($List),
+    'HostType': _$ModuleHostTypeDeclaration($HostType),
   }));
 }

@@ -52,9 +52,9 @@ lane['generate'](Path(sys.argv[2]))
 
     def test_sync_handler_rejects_future_signature(self):
         output = generate('def value() -> int: ...\nasync def later() -> int: ...')
-        self.assertIn('required int Function(_$SampleValueArgs args) value', output)
+        self.assertIn('required int Function(_$SampleValueArgs args) $value', output)
         self.assertNotIn('FutureOr', output)
-        self.assertIn('required Future<int> Function(_$SampleLaterArgs args) later', output)
+        self.assertIn('required Future<int> Function(_$SampleLaterArgs args) $later', output)
 
     def test_class_callbacks_await_in_async_closures(self):
         output = generate('''
@@ -246,15 +246,15 @@ async def fetch(value: Value) -> bytes:
 
     def test_none_callbacks_use_empty_records(self):
         output = generate('def value() -> None: ...\nasync def later() -> None: ...')
-        self.assertIn('required () Function(_$SampleValueArgs args) value', output)
-        self.assertIn('required Future<()> Function(_$SampleLaterArgs args) later', output)
+        self.assertIn('required () Function(_$SampleValueArgs args) $value', output)
+        self.assertIn('required Future<()> Function(_$SampleLaterArgs args) $later', output)
 
     def test_scalar_aliases_preserve_python_names(self):
         job = dict(name='sample', library='sample.dart', source_path='sample.pyi',
                    source='def switch(class_: int) -> int: ...', inline=True,
                    form='functions', integers='int', aliases={'switch': 'switchValue', 'class_': 'classValue'})
         output = emit.Lowering(job).emit()
-        self.assertIn('required int Function(_$SampleSwitchValueArgs args) switchValue', output)
+        self.assertIn('required int Function(_$SampleSwitchValueArgs args) $switchValue', output)
         self.assertIn("String get name => 'switch';", output)
         self.assertIn("positionalOrKeyword('class_', HostTypes.intValue)", output)
         self.assertNotIn('BindingSession', output)
@@ -291,6 +291,15 @@ async def fetch(value: Value) -> bytes:
                     ValueError, 'invalid module name.*Choose a name not provided by the sandbox'):
                 emit.Lowering(dict(name=name, library='sample.dart', source_path='sample.pyi',
                                    source='', inline=False, form='functions'))
+
+    def test_sandbox_names_allow_inline_functions(self):
+        for name in emit.SANDBOX_MODULE_NAMES:
+            for source in ('def f() -> int: ...', 'def f() -> list[int]: ...'):
+                with self.subTest(name=name, source=source):
+                    output = emit.Lowering(dict(
+                        name=name, library='sample.dart', source_path='sample.pyi',
+                        source=source, inline=True, form='functions')).emit()
+                    self.assertIn(f'_${name}Functions(', output)
 
     def test_mixed_library_jobs_fail_without_outputs(self):
         jobs = [dict(name=name, library='sample.dart', source_path='sample.pyi', source=source,

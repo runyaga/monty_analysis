@@ -21,22 +21,68 @@ void rejects(void Function() action, String message) {
 Future<void> main() async {
   check(_$SurfaceGreetShape.parameters.length == 3, 'handler-free shape');
   final declarations = _$surfaceFunctions(
-    greet: (args) => '${args.firstName}:${args.count}:${args.loud}',
-    scalar: (args) => (),
-    identity: (args) => args.value,
-    later: (args) async => Uint8List.fromList([1, 2]),
+    $greet: (args) => '${args.firstName}:${args.count}:${args.loud}',
+    $scalar: (args) => (),
+    $identity: (args) => args.value,
+    $later: (args) async => Uint8List.fromList([1, 2]),
+    $Map: (args) => 11,
+    $List: (args) => 12,
+    $HostType: (args) => 13,
   );
   final module = _$moduleModule(
-    greet: (args) => args.firstName,
-    scalar: (args) => (),
-    identity: (args) => args.value,
-    later: (args) async => Uint8List(0),
+    $greet: (args) => args.firstName,
+    $scalar: (args) => (),
+    $identity: (args) => args.value,
+    $later: (args) async => Uint8List(0),
+    $Map: (args) => 21,
+    $List: (args) => 22,
+    $HostType: (args) => 23,
   );
   final modules = module.functions;
   check(module.name == 'module', 'module name');
   check(module.docs == 'Scalar host tools.', 'module docs');
-  check(declarations.length == 4, 'free function inventory');
-  check(modules.length == 4, 'module function inventory');
+  check(declarations.length == 7, 'free function inventory');
+  check(modules.length == 7, 'module function inventory');
+  check(
+    (declarations['Map']! as _$SurfaceMapDeclaration)(
+          const _$SurfaceMapArgs(),
+        ) ==
+        11,
+    'free Map callback',
+  );
+  check(
+    (declarations['List']! as _$SurfaceListDeclaration)(
+          const _$SurfaceListArgs(),
+        ) ==
+        12,
+    'free List callback',
+  );
+  check(
+    (declarations['HostType']! as _$SurfaceHostTypeDeclaration)(
+          const _$SurfaceHostTypeArgs(),
+        ) ==
+        13,
+    'free HostType callback',
+  );
+  check(
+    (modules['Map']! as _$ModuleMapDeclaration)(const _$ModuleMapArgs()) == 21,
+    'module Map callback',
+  );
+  check(
+    (modules['List']! as _$ModuleListDeclaration)(const _$ModuleListArgs()) ==
+        22,
+    'module List callback',
+  );
+  check(
+    (modules['HostType']! as _$ModuleHostTypeDeclaration)(
+          const _$ModuleHostTypeArgs(),
+        ) ==
+        23,
+    'module HostType callback',
+  );
+  print(
+    'PASS: Map, List, and HostType callbacks compile and run in both factories',
+  );
   final greet = declarations['greet']! as _$SurfaceGreetDeclaration;
   check(greet.name == 'greet', 'Python name');
   check(greet.docs == 'Return a greeting.', 'Python docs');

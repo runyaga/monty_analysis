@@ -67,7 +67,7 @@ class Lowering:
             raise ValueError(f'{job["source_path"]}:{(error.lineno or 1) + job.get("source_line", 0)}:{(error.offset or 1) + self.indents[(error.lineno or 1)-1]}: MONTY_SYNTAX {error.msg}') from error
         if not job['name'].isidentifier() or keyword.iskeyword(job['name']):
             self.config_error('name', f'invalid module name: {job["name"]}. Use a Python identifier that is not a Python keyword')
-        if job['name'] in SANDBOX_MODULE_NAMES:
+        if not job['inline'] and job['name'] in SANDBOX_MODULE_NAMES:
             self.config_error('name', f'invalid module name: {job["name"]}. Choose a name not provided by the sandbox')
         if not re.fullmatch(r'[a-zA-Z][a-zA-Z0-9_]*', job['name']) or camel(job['name']) in KEYWORDS:
             self.config_error('name', 'invalid module name: ' + job['name'] + '; use an ASCII identifier whose camelCase form is not a Dart keyword')
@@ -368,13 +368,13 @@ class Lowering:
         lines.append(f'{return_type} {factory}(' + ('{' if entries else ') {'))
         for entry in entries:
             method, args, result, declaration = entry['callback']
-            lines.append(f'  required {result} Function({args} args) {method},')
+            lines.append(f'  required {result} Function({args} args) ${method},')
         if entries:
             lines.append('}) {')
         lines.append('  return ' + ('' if job['inline'] else module + '(') + 'Map.unmodifiable({')
         for entry in entries:
             method, args, result, declaration = entry['callback']
-            lines.append(f'    {quote(declaration[0])}: {declaration[1]}({method}),')
+            lines.append(f'    {quote(declaration[0])}: {declaration[1]}(${method}),')
         lines += ['  });' if job['inline'] else '  }));', '}']
         if job['form'] == 'class':
             lines.append(f'abstract interface class _${title(job["name"])}Host {{')

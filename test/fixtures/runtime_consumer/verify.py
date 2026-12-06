@@ -55,12 +55,12 @@ try:
                        integers='BigInt' if dart_type == 'BigInt' else 'int')
             generated = emitter.Lowering(job).emit()
             if form == 'functions':
-                invocation = f'Future<{dart_type}> callback(_$NegativeValueArgs args) async {{ {"return " + value + ";" if value else ""} }}\nvoid main() {{ _$negativeFunctions(value: callback); }}'
+                invocation = f'Future<{dart_type}> callback(_$NegativeValueArgs args) async {{ {"return " + value + ";" if value else ""} }}\nvoid main() {{ _$negativeFunctions($value: callback); }}'
                 code = 'ARGUMENT_TYPE_NOT_ASSIGNABLE'
             else:
                 invocation = f'final class Bad implements _$NegativeHost {{ @override Future<{dart_type}> value(_$NegativeValueArgs args) async {{ {"return " + value + ";" if value else ""} }} }}\nvoid main() {{}}'
                 code = 'INVALID_OVERRIDE'
-            negative.write_text("import 'package:dart_monty/dart_monty.dart';\n" + generated + invocation)
+            negative.write_text("import 'package:dart_monty/dart_monty.dart';\n" + generated + '\n' + invocation)
             result = subprocess.run(['dart', '--suppress-analytics', 'analyze', '--format', 'machine', str(negative)], cwd=ROOT,
                                     text=True, capture_output=True)
             output = result.stdout + result.stderr
