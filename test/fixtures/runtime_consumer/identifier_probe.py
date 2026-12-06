@@ -34,12 +34,12 @@ def verify_identifiers(emitter, root, runtime, run):
         if stem in used:
             aliases[name] = f'case{index}Name'
         used.add(stem)
-        functions.append(f'def {name}({name}: Any = ..., raw: bytes = b"", count: int = 1, flag: bool = False, real: float = 1.0, tagged: Any = None) -> str: ...')
+        functions.append(f'def {name}({name}: Optional[list[dict[int, tuple[Literal["a", "b"], set[bool]]]]] = ..., raw: bytes = b"", count: int = 1, flag: bool = False, real: float = 1.0, tagged: Any = None) -> str: ...')
         functions.append(f'def value_case_{index}({name}: str = "value") -> str: ...')
         functions.append(f'def recipe_case_{index}({name}: Any = ...) -> str: ...')
         functions.append(f'def args_case_{index}(*{name}: str) -> str: ...')
         functions.append(f'def kwargs_case_{index}(**{name}: str) -> str: ...')
-    source = 'from typing import Any\n' + '\n'.join(functions) + '\n'
+    source = 'from typing import Any, Optional, Literal\n' + '\n'.join(functions) + '\n'
     stub = root / '.dart_tool/identifier_names.pyi'
     stub.write_text(source)
     probe = root / 'bin/identifier_probe.dart'

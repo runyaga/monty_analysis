@@ -182,7 +182,7 @@ async def fetch(value: Value) -> bytes:
                 'class A:\n    x: int\n    x: int',
                 'class FArgs: ...\ndef f() -> list[int]: ...',
                 'from typing import overload\n@overload\ndef f(x: str) -> list[int]: ...\n@overload\ndef f(x: bool) -> list[int]: ...\ndef f1() -> list[int]: ...',
-                'def state() -> list[int]: ...'):
+                'def state() -> int | str: ...'):
             with self.subTest(source=source), self.assertRaisesRegex(ValueError, 'collision.*[Cc]hoose'):
                 generate(source)
 
@@ -249,8 +249,8 @@ async def fetch(value: Value) -> bytes:
         self.assertIn('Map<String, _$SampleDeclaration> _$sampleFunctions() {', output)
 
     def test_later_surfaces_keep_the_existing_path(self):
-        for source in ('def value(x: int | None = None) -> int: ...',
-                       'def value() -> list[int]: ...'):
+        for source in ('def value(x: int | str) -> int: ...',
+                       'def value() -> list[int | str]: ...'):
             with self.subTest(source=source):
                 self.assertIn('BindingSession', generate(source))
 
@@ -273,8 +273,8 @@ async def fetch(value: Value) -> bytes:
             generate('def f(x: object) -> None: ...')
 
     def test_routing_preserves_context_and_defers_object_validation(self):
-        for parameters in ('x: object, items: list[int]',
-                           'items: list[int], x: object'):
+        for parameters in ('x: object, items: list[int | str]',
+                           'items: list[int | str], x: object'):
             with self.subTest(parameters=parameters):
                 lowering = emit.Lowering(dict(
                     name='sample', library='sample.dart', source_path='sample.pyi',
@@ -364,7 +364,7 @@ async def fetch(value: Value) -> bytes:
     def test_mixed_library_jobs_fail_without_outputs(self):
         jobs = [dict(name=name, library='sample.dart', source_path='sample.pyi', source=source,
                      inline=True, form='functions') for name, source in
-                [('scalar', 'def f() -> int: ...'), ('container', 'def g() -> list[int]: ...')]]
+                [('scalar', 'def f() -> int: ...'), ('union', 'def g() -> int | str: ...')]]
         import json
         with tempfile.TemporaryDirectory() as temporary:
             result = subprocess.run([sys.executable, str(Path(emit.__file__).resolve())],
@@ -518,7 +518,7 @@ class DefaultsDeclarationTest(unittest.TestCase):
         self.assertIn('defaultValue: supplement.cafeDefaultValueDefault', output)
 
     def test_deferred_variadic_locals_escape_generator_names(self):
-        output = generate('def f(*p: int, **entry: int) -> list[int]: ...')
+        output = generate('def f(*p: int, **entry: int) -> int | str: ...')
         self.assertIn('final $p = decodeArgument', output)
         self.assertIn('final $entry = decodeArgument', output)
         self.assertIn('final List<int> p;', output)
@@ -527,5 +527,217 @@ class DefaultsDeclarationTest(unittest.TestCase):
     def test_default_supplement_name_collisions_fail(self):
         with self.assertRaisesRegex(ValueError, 'supplement member collision.*choose'):
             generate('def f_a(x: int = ...) -> int: ...\ndef f(a_x: int = ...) -> int: ...')
+
+
+class RecursiveDeclarationTest(unittest.TestCase):
+    def test_nested_nullable_uses_one_wrapper(self):
+        for annotation in ('Optional[Optional[int]]', 'Optional[int | None]',
+                           'Optional[int] | None', 'Union[Optional[int], None]'):
+            with self.subTest(annotation=annotation):
+                output = generate(f'def f(x: {annotation} = 1) -> {annotation}: ...')
+                self.assertIn('final int? x;', output)
+                self.assertIn('HostTypes.nullable(HostTypes.intValue)', output)
+                self.assertNotIn('HostTypes.nullable(HostTypes.nullable(', output)
+
+    def test_recursive_numeric_bounds(self):
+        for annotation, default, message in (
+                ('list[int]', '[9007199254740993]', 'portable range'),
+                ('set[int]', '{9007199254740993}', 'portable range'),
+                ('dict[int, str]', '{9007199254740993: "a"}', 'portable range'),
+                ('list[dict[str, tuple[Optional[int]]]]',
+                 '[{"a": (9007199254740993,)}]', 'portable range'),
+                ('list[float]', '[' + str(10**400) + ']', 'must be finite')):
+            with self.subTest(annotation=annotation):
+                lowering = emit.Lowering(dict(name='sample', library='sample.dart',
+                    source_path='sample.pyi', inline=True, form='functions', integers='int',
+                    source=f'def f(x: {annotation} = {default}) -> None: ...'))
+                with self.assertRaisesRegex(ValueError, 'sample.pyi:1:.*' + message):
+                    lowering.emit()
+                self.assertNotIn('fXDefault', lowering.members)
+        for policy in ('int', 'BigInt'):
+            for value in (-9007199254740992, 9007199254740992):
+                output = emit.Lowering(dict(name='sample', library='sample.dart',
+                    source_path='sample.pyi', inline=True, form='functions', integers=policy,
+                    source=f'def f(x: list[int] = [{value}]) -> None: ...')).emit()
+                self.assertIn('defaultValue: supplement.fXDefault', output)
+        output = emit.Lowering(dict(name='sample', library='sample.dart',
+            source_path='sample.pyi', inline=True, form='functions',
+            integers={'default': 'int', 'f.x': 'BigInt'},
+            source='def f(x: list[int] = [9007199254740993]) -> None: ...')).emit()
+        self.assertIn('HostTypes.list(HostTypes.bigInt)', output)
+
+    def test_omittable_ellipsis_default_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, r'sample.pyi:1:.*ADR.*Remove = \.\.\.'):
+            generate('def f(x: HostOptional[int] = ...) -> None: ...')
+
+    def test_required_positional_after_omittable_is_rejected(self):
+        for parameters in ('x: HostOptional[int], y: int',
+                           'x: HostOptional[int], /, y: int',
+                           'x: HostOptional[int], y: int, /'):
+            with self.subTest(parameters=parameters), self.assertRaisesRegex(
+                    ValueError, r'sample.pyi:1:.*required positional.*keyword-only'):
+                generate(f'def f({parameters}) -> None: ...')
+        for parameters in ('x: HostOptional[int], *, y: int',
+                           'y: int, x: HostOptional[int]'):
+            self.assertIn('HostTypes.omittable', generate(f'def f({parameters}) -> None: ...'))
+
+    def test_bare_tuple_requires_explicit_elements(self):
+        for annotation in ('tuple', 'list[tuple]'):
+            with self.subTest(annotation=annotation), self.assertRaisesRegex(
+                    ValueError, r'sample.pyi:1:.*bare tuple.*tuple\[\(\)\].*tuple\[int, str\]'):
+                generate(f'def f() -> {annotation}: ...')
+
+    def test_type_goldens(self):
+        fixture = Path(__file__).parent / 'fixtures/runtime_consumer'
+        for inline, name in ((True, 'types'), (False, 'types_module')):
+            with self.subTest(inline=inline):
+                output = emit.Lowering(dict(name=name, library='bin/probe.dart',
+                    source=(fixture / 'types.pyi').read_text(), source_path='types.pyi',
+                    inline=inline, form='functions', integers='int')).emit()
+                self.assertEqual("// GENERATED by hostgen. Do not edit.\npart of 'probe.dart';\n" + output + '\n',
+                                 (fixture / f'bin/{name}.g.dart').read_text())
+                self.assertNotIn('BindingSession', output)
+
+    def test_nullable_forms_and_aliases(self):
+        for annotation in ('Optional[list[int]]', 'list[int] | None',
+                           'None | list[int]', 'Union[None, list[int]]',
+                           'typing.Optional[list[int]]', 'O[list[int]]'):
+            with self.subTest(annotation=annotation):
+                output = generate('from typing import Optional as O\n' +
+                                  f'def f(x: {annotation} = None) -> {annotation}: ...')
+                self.assertIn('final List<int>? x;', output)
+                self.assertIn('HostTypes.nullable(HostTypes.list(HostTypes.intValue))', output)
+                self.assertIn('HostDefault<List<int>?>.value(null)', output)
+
+    def test_nullable_scalar_defaults(self):
+        for annotation, default, expression in [('int', '2', '2'),
+                ('bool', 'False', 'false'), ('str', '"a"', "'a'")]:
+            output = generate(f'def f(x: {annotation} | None = {default}) -> None: ...')
+            typ = {'int': 'int', 'bool': 'bool', 'str': 'String'}[annotation]
+            self.assertIn(f'HostDefault<{typ}?>.value({expression})', output)
+
+    def test_literals_preserve_base_and_integer_policy(self):
+        for annotation, descriptor in [('Literal[1, 2]', 'HostTypes.intValue'),
+                ('Literal[True, False]', 'HostTypes.boolean'),
+                ('Literal["a", "b"]', 'HostTypes.string')]:
+            with self.subTest(annotation=annotation):
+                self.assertIn('HostTypes.literal(' + descriptor,
+                              generate(f'def f() -> {annotation}: ...'))
+        output = emit.Lowering(dict(name='sample', library='sample.dart',
+            source_path='sample.pyi', source='def f() -> Literal[1, 2]: ...',
+            inline=True, form='functions', integers='BigInt')).emit()
+        self.assertIn("HostTypes.literal(HostTypes.bigInt, [BigInt.parse('1'), BigInt.parse('2')])", output)
+
+    def test_adr_constraints_reject_with_supported_shapes(self):
+        for annotation, message in [('Literal[1, "a"]', 'one scalar base.*Literal'),
+                ('Literal[True, 1]', 'one scalar base.*Literal'),
+                ('tuple[int, ...]', 'fixed tuple.*list'),
+                ('list[tuple[str, ...]]', 'fixed tuple.*list'),
+                ('Optional[Literal[1, "a"]]', 'one scalar base.*Literal')]:
+            with self.subTest(annotation=annotation), self.assertRaisesRegex(
+                    ValueError, 'sample.pyi:1:.*ADR.*' + message):
+                generate(f'def f() -> {annotation}: ...')
+
+    def test_adr_errors_survive_deferred_routing(self):
+        for annotation in ('Literal[1, "a"]', 'tuple[int, ...]'):
+            with self.subTest(annotation=annotation), self.assertRaisesRegex(ValueError, 'ADR'):
+                generate(f'def f(x: int | str) -> {annotation}: ...')
+
+    def test_nullable_literal_default_checks_membership(self):
+        with self.assertRaisesRegex(ValueError, 'declared Literal value'):
+            generate('def f(x: Optional[Literal[1, 2]] = 3) -> None: ...')
+        self.assertIn('HostDefault<int?>.value(2)',
+                      generate('def f(x: Optional[Literal[1, 2]] = 2) -> None: ...'))
+
+    def test_none_defaults_require_nullable_annotations(self):
+        for annotation in ('list[int]', 'set[str]', 'dict[int, str]',
+                           'tuple[()]', 'Literal[1]', 'HostOptional[int]'):
+            with self.subTest(annotation=annotation), self.assertRaisesRegex(
+                    ValueError, r'sample.pyi:1:.*Use Optional\[T\] or T \| None'):
+                generate(f'def f(x: {annotation} = None) -> None: ...')
+
+    def test_literal_defaults_require_a_declared_value(self):
+        with self.assertRaisesRegex(ValueError, 'declared Literal value'):
+            generate('def f(x: Literal[1, 2] = 3) -> None: ...')
+
+    def test_container_defaults_use_typed_recipes(self):
+        for annotation, default, typ in [('list[int]', '[1]', 'List<int>'),
+                ('set[bool]', '{True}', 'Set<bool>'),
+                ('dict[int, str]', '{1: "a"}', 'Map<int, String>'),
+                ('tuple[int, str]', '(1, "a")', 'List<Object?>'),
+                ('tuple[()]', '()', 'List<Object?>'),
+                ('Optional[list[int]]', '[1]', 'List<int>?')]:
+            with self.subTest(annotation=annotation):
+                output = generate(f'def f(x: {annotation} = {default}) -> None: ...')
+                self.assertIn(f'final HostDefault<{typ}> fXDefault;', output)
+                self.assertIn('defaultValue: supplement.fXDefault', output)
+                self.assertNotIn('HostDefault<' + typ + '>.value', output)
+
+    def test_recursive_defaults_reject_mismatches_before_supplements(self):
+        cases = [
+            ('list[int]', '["a"]'),
+            ('int | None', '"a"'),
+            ('Optional[list[int]]', '["a"]'),
+            ('list[int]', '(1,)'),
+            ('set[int]', '{"a"}'),
+            ('dict[int, str]', '{"a": "b"}'),
+            ('dict[int, str]', '{1: 2}'),
+            ('tuple[int, str]', '(1, 2)'),
+            ('tuple[int, str]', '(1,)'),
+            ('tuple[()]', '(1,)'),
+            ('list[dict[str, tuple[int, bool]]]', '[{"a": (1, 2)}]'),
+            ('list[Literal[1, 2]]', '[3]'),
+            ('list[Literal[1, 2]]', '[True]'),
+            ('list[int]', '[...]'),
+            ('HostOptional[int]', '1'),
+        ]
+        for annotation, default in cases:
+            with self.subTest(annotation=annotation, default=default):
+                lowering = emit.Lowering(dict(name='sample', library='sample.dart',
+                    source_path='sample.pyi', inline=True, form='functions', integers='int',
+                    source=f'def f(x: {annotation} = {default}) -> None: ...'))
+                with self.assertRaisesRegex(ValueError,
+                        r'sample.pyi:1:.*(default does not match|declared Literal value)'):
+                    lowering.emit()
+                self.assertNotIn('fXDefault', lowering.members)
+
+    def test_recursive_defaults_accept_matching_values(self):
+        for annotation, default in [
+                ('list[int]', '[1]'),
+                ('int | None', 'None'),
+                ('Optional[Literal[1, 2]]', 'None'),
+                ('Literal[None]', 'None'),
+                ('list[int | None]', '[1, None]'),
+                ('list[Literal[1, 2]]', '[1, 2]'),
+                ('list[dict[str, tuple[int, bool]]]', '[{"a": (1, True)}]'),
+                ('dict[int, list[str]]', '{1: ["a"]}'),
+                ('list[Any]', '[1, "a", None, ...]'),
+                ('list[int]', '[]'),
+                ('set[str]', 'set()'),
+                ('dict[int, str]', '{}')]:
+            with self.subTest(annotation=annotation, default=default):
+                self.assertIn('defaultValue:',
+                              generate(f'def f(x: {annotation} = {default}) -> None: ...'))
+
+    def test_omission_and_null_have_distinct_representations(self):
+        output = generate('def f(*, x: HostOptional[Optional[list[int]]]) -> bool: ...')
+        self.assertIn('final HostOptional<List<int>?> x;', output)
+        self.assertIn('HostTypes.omittable(HostTypes.nullable(HostTypes.list(HostTypes.intValue)))', output)
+        self.assertNotIn('defaultValue:', output)
+
+    def test_recursive_routing_has_no_side_effects(self):
+        for annotation in ('dict[int, list[tuple[str, set[bool]]]]',
+                           'Optional[list[Literal[1, 2]]]', 'Literal[1, "a"]',
+                           'tuple[int, ...]', 'list[int | str]'):
+            lowering = emit.Lowering(dict(name='sample', library='sample.dart',
+                source_path='sample.pyi', source=f'def f(x: {annotation}) -> None: ...',
+                inline=True, form='functions', integers='int'))
+            lowering.context = 'unchanged'
+            snapshot = (dict(lowering.members), dict(lowering.identifier_scopes))
+            selected = lowering.scalar_functions()
+            self.assertEqual(lowering.context, 'unchanged')
+            self.assertEqual(snapshot, (lowering.members, lowering.identifier_scopes))
+            self.assertEqual(selected is None, annotation == 'list[int | str]')
+
 if __name__ == '__main__':
     unittest.main()

@@ -329,11 +329,36 @@ class Lowering:
         if isinstance(value, str): return f'const MontyString({quote(value)})'
         self.error(node, 'unsupported default recipe')
 
-    def scalar_descriptor(self, annotation):
-        """Map scalar annotations to canonical runtime representations."""
+    def descriptor(self, annotation):
+        """Build recursive descriptors with canonical runtime representations."""
         if annotation is None:
             return None
-        text = ast.unparse(self.resolve(annotation))
+        annotation = self.resolve(annotation)
+        shape, children = self.type_parts(annotation)
+        if shape == 'nullable':
+            while self.type_parts(children[0])[0] == 'nullable':
+                children = self.type_parts(children[0])[1]
+            typ, child = self.descriptor(children[0])
+            return typ if typ.endswith('?') else typ + '?', f'HostTypes.nullable({child})'
+        if shape in ('list', 'set', 'HostOptional'):
+            typ, child = self.descriptor(children[0])
+            dart = {'list': 'List', 'set': 'Set', 'HostOptional': 'HostOptional'}[shape]
+            operation = 'omittable' if shape == 'HostOptional' else shape
+            return f'{dart}<{typ}>', f'HostTypes.{operation}({child})'
+        if shape == 'dict':
+            key, key_descriptor = self.descriptor(children[0])
+            value, value_descriptor = self.descriptor(children[1])
+            return f'Map<{key}, {value}>', f'HostTypes.map({key_descriptor}, {value_descriptor})'
+        if shape == 'tuple':
+            elements = ', '.join(self.descriptor(child)[1] for child in children)
+            return 'List<Object?>', f'HostTypes.tuple([{elements}])'
+        if shape == 'Literal':
+            values = [ast.literal_eval(child) for child in children]
+            base = {str: 'str', int: 'int', bool: 'bool', float: 'float', bytes: 'bytes', type(None): 'None'}[type(values[0])]
+            typ, child = self.descriptor(ast.copy_location(ast.Name(id=base), annotation))
+            expressions = [self.scalar_default(node, typ).split('.value(', 1)[1][:-1] for node in children]
+            return typ, f'HostTypes.literal({child}, [' + ', '.join(expressions) + '])'
+        text = ast.unparse(annotation)
         if text == 'object':
             self.error(annotation, 'object has no runtime descriptor; use typing.Any for tagged MontyValue')
         if text == 'int':
@@ -348,8 +373,34 @@ class Lowering:
             'Any': ('MontyValue', 'HostTypes.any'),
         }.get(text)
 
+    def validate_type_constraints(self, annotation):
+        """Reject ADR-incompatible shapes even when another type defers routing."""
+        if annotation is None:
+            return
+        annotation = self.resolve(annotation)
+        shape, children = self.type_parts(annotation)
+        if shape == 'tuple':
+            if not isinstance(annotation, ast.Subscript):
+                self.error(annotation, 'bare tuple requires fixed elements. Use tuple[()] or tuple[int, str]')
+            if any(isinstance(child, ast.Constant) and child.value is Ellipsis for child in children):
+                self.error(annotation, 'host-callable declarations ADR requires fixed tuple elements. '
+                           'Replace tuple[T, ...] with list[T] or tuple[T, T]')
+        if shape == 'Literal':
+            try:
+                values = [ast.literal_eval(child) for child in children]
+            except (ValueError, TypeError, SyntaxError):
+                self.error(annotation, 'Literal requires scalar literal values')
+            if len({type(value) for value in values}) > 1:
+                self.error(annotation, 'host-callable declarations ADR requires one scalar base for Literal. '
+                           'Use Literal[1, 2] or Literal["a", "b"] with one base type')
+            if not values or type(values[0]) not in (str, int, bool, float, bytes, type(None)):
+                self.error(annotation, 'Literal requires a nonempty set of scalar values')
+            return
+        for child in children:
+            self.validate_type_constraints(child)
+
     def scalar_functions(self):
-        """Select complete jobs within the scalar function surface."""
+        """Select complete jobs within the recursive runtime function surface."""
         functions = []
         names = set()
         for node in self.tree.body:
@@ -375,10 +426,47 @@ class Lowering:
             return None
         return functions
 
+    def type_parts(self, annotation):
+        """Read recursive annotation structure without allocating declaration state."""
+        annotation = self.resolve(annotation)
+        if isinstance(annotation, ast.BinOp) and isinstance(annotation.op, ast.BitOr):
+            arms = []
+            def collect(node):
+                node = self.resolve(node)
+                if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+                    collect(node.left)
+                    collect(node.right)
+                else:
+                    arms.append(node)
+            collect(annotation)
+            nonnull = [arm for arm in arms if ast.unparse(arm) != 'None']
+            return ('nullable', nonnull) if len(nonnull) == 1 and len(arms) > 1 else ('union', arms)
+        if isinstance(annotation, ast.Subscript):
+            name = ast.unparse(self.resolve(annotation.value))
+            if name.startswith('typing.'):
+                name = name[7:]
+            children = list(annotation.slice.elts) if isinstance(annotation.slice, ast.Tuple) else [annotation.slice]
+            if name == 'Optional' and len(children) == 1:
+                return 'nullable', children
+            if name == 'Union':
+                nonnull = [child for child in children if ast.unparse(self.resolve(child)) != 'None']
+                return ('nullable', nonnull) if len(nonnull) == 1 and len(children) > 1 else ('union', children)
+            return name, children
+        return ast.unparse(annotation), []
+
     def is_scalar_annotation(self, annotation):
-        """Classify annotations without descriptor validation or context changes."""
-        return annotation is not None and ast.unparse(self.resolve(annotation)) in (
-            'int', 'str', 'bool', 'float', 'bytes', 'None', 'Any', 'object')
+        """Classify the runtime surface without validation or context changes."""
+        if annotation is None:
+            return False
+        shape, children = self.type_parts(annotation)
+        if shape in ('Literal', 'tuple'):
+            return shape == 'Literal' or all(
+                isinstance(child, ast.Constant) and child.value is Ellipsis or self.is_scalar_annotation(child)
+                for child in children)
+        arity = {'nullable': 1, 'HostOptional': 1, 'list': 1, 'set': 1, 'dict': 2}
+        if shape in arity:
+            return len(children) == arity[shape] and all(self.is_scalar_annotation(child) for child in children)
+        return shape in ('int', 'str', 'bool', 'float', 'bytes', 'None', 'Any', 'object')
 
     def scalar_parameters(self, fn):
         positional = fn.args.posonlyargs + fn.args.args
@@ -392,23 +480,82 @@ class Lowering:
             params.append((fn.args.kwarg, None, 'varKeywords'))
         return params
 
-    def scalar_default(self, node, typ):
+    def validate_default(self, node, value, annotation, typ):
+        """Check literal values against recursive descriptors before creating recipes."""
+        shape, children = self.type_parts(annotation)
+        if shape == 'Any':
+            return
+        if shape == 'nullable':
+            if value is not None:
+                self.validate_default(node, value, children[0], typ)
+            return
+        if value is None and shape != 'None' and not (
+                shape == 'Literal' and any(ast.literal_eval(child) is None for child in children)):
+            self.error(node, f'default does not match {typ}. Use Optional[T] or T | None for a None default')
+        if shape == 'Literal':
+            allowed = [ast.literal_eval(child) for child in children]
+            if not any(type(value) is type(item) and value == item for item in allowed):
+                self.error(node, 'default must be a declared Literal value')
+            return
+        compatible_types = {
+            'None': (type(None),), 'bool': (bool,), 'int': (int, bool),
+            'float': (int, float, bool), 'str': (str,), 'bytes': (bytes,),
+            'list': (list,), 'set': (set,), 'dict': (dict,), 'tuple': (tuple,),
+        }
+        if type(value) not in compatible_types.get(shape, ()):
+            self.error(node, f'default does not match {typ}; use a compatible literal or change the parameter annotation')
+        if shape == 'int':
+            self.validate_numeric_default(node, value, self.descriptor(annotation)[0])
+        elif shape == 'float':
+            self.validate_numeric_default(node, value, 'double')
+        if shape in ('list', 'set'):
+            for item in value:
+                self.validate_default(node, item, children[0], typ)
+        elif shape == 'dict':
+            for key, item in value.items():
+                self.validate_default(node, key, children[0], typ)
+                self.validate_default(node, item, children[1], typ)
+        elif shape == 'tuple':
+            if len(value) != len(children):
+                self.error(node, f'default does not match {typ}; use a compatible literal or change the parameter annotation')
+            for item, child in zip(value, children):
+                self.validate_default(node, item, child, typ)
+
+    def validate_numeric_default(self, node, value, typ):
+        """Apply scalar numeric bounds at every descriptor depth."""
+        if typ == 'int' and abs(value) > PORTABLE_INT_LIMIT:
+            self.error(node, 'int default exceeds portable range. Use BigInt')
+        if typ == 'double':
+            try:
+                float(value)
+            except OverflowError:
+                self.error(node, 'float default must be finite')
+
+    def scalar_default(self, node, typ, annotation=None):
         """Keep recipe identity in typed supplements and literals in declaration data."""
         try:
             value = ast.literal_eval(node)
         except (ValueError, TypeError, SyntaxError):
             self.error(node, 'default must be a literal or ellipsis')
-        compatible_types = {
-            '()': (type(None),), 'bool': (bool,), 'int': (int, bool),
-            'BigInt': (int, bool), 'double': (int, float, bool),
-            'String': (str,), 'Uint8List': (bytes,),
-        }
-        if value is not Ellipsis and typ != 'MontyValue' and type(value) not in compatible_types.get(typ, ()):
-            self.error(node, f'default does not match {typ}; use a compatible literal or change the parameter annotation')
+        if value is Ellipsis and annotation is not None and self.type_parts(annotation)[0] == 'HostOptional':
+            self.error(node, 'host-callable declarations ADR defines HostOptional[T] without a default. Remove = ... to preserve omission')
+        if value is not Ellipsis:
+            if annotation is None:
+                annotation = ast.Name(id={
+                    '()': 'None', 'bool': 'bool', 'int': 'int', 'BigInt': 'int',
+                    'double': 'float', 'String': 'str', 'Uint8List': 'bytes',
+                    'MontyValue': 'Any',
+                }[typ])
+            self.validate_default(node, value, annotation, typ)
+        if value is None and typ.endswith('?'):
+            return f'HostDefault<{typ}>.value(null)'
+        if typ.endswith('?') and value is not Ellipsis and not isinstance(value, (list, dict, set, tuple)):
+            inner = self.scalar_default(node, typ[:-1])
+            return f'HostDefault<{typ}>.value(' + inner.split('.value(', 1)[1]
         def needs_recipe(item):
             return item is Ellipsis or isinstance(item, (list, dict, set)) or (
                 isinstance(item, tuple) and any(needs_recipe(child) for child in item))
-        if needs_recipe(value):
+        if needs_recipe(value) or isinstance(value, tuple) and typ != 'MontyValue':
             owner, parameter = self.context.split('.')
             owner = self.identifier(owner, node, stem=True)
             parameter = self.identifier(parameter, node, stem=True)
@@ -424,16 +571,13 @@ class Lowering:
         elif typ in ('int', 'BigInt') and type(value) in (int, bool):
             value = int(value)
             if typ == 'int':
-                if abs(value) > PORTABLE_INT_LIMIT:
-                    self.error(node, 'int default exceeds portable range. Use BigInt')
+                self.validate_numeric_default(node, value, typ)
                 expression = str(value)
             else:
                 expression = f'BigInt.parse({quote(str(value))})'
         elif typ == 'double' and type(value) in (int, float, bool):
-            try:
-                number = float(value)
-            except OverflowError:
-                self.error(node, 'float default must be finite')
+            self.validate_numeric_default(node, value, typ)
+            number = float(value)
             expression = self.float_default(number)
         elif typ == 'String' and type(value) is str:
             expression = quote(value)
@@ -543,6 +687,7 @@ class Lowering:
             params = self.scalar_parameters(fn)
             fields = [self.identifier(arg.arg, arg, scope=('args', id(fn))) for arg, _, _ in params]
             has_recipe = False
+            positional_optional = False
             if len(set(fields)) != len(fields):
                 self.error(fn, 'Dart parameter name collision; choose distinct aliases')
             descriptors = []
@@ -552,14 +697,20 @@ class Lowering:
                       f'  const {args_class}(' + ', '.join('this.' + f for f in fields) + ');']
             for (arg, default, kind), field in zip(params, fields):
                 self.context = fn.name + '.' + arg.arg
-                typ, descriptor = self.scalar_descriptor(arg.annotation)
+                typ, descriptor = self.descriptor(arg.annotation)
+                if kind in ('positionalOnly', 'positionalOrKeyword'):
+                    optional = default is not None or self.type_parts(arg.annotation)[0] == 'HostOptional'
+                    if positional_optional and not optional:
+                        self.error(arg, 'required positional parameter follows an omittable parameter or default. '
+                                   'Move required parameters first or make this parameter keyword-only with *')
+                    positional_optional = optional
                 field_type = f'List<{typ}>' if kind == 'varArgs' else f'Map<String, {typ}>' if kind == 'varKeywords' else typ
                 types.append(field_type)
                 lines.append(f'  final {field_type} {field};')
-                marker = self.scalar_default(default, typ) if default is not None else None
+                marker = self.scalar_default(default, typ, arg.annotation) if default is not None else None
                 has_recipe |= marker is not None and marker.startswith('supplement.')
                 suffix = f', defaultValue: {marker}' if marker else ''
-                const = '' if marker else 'const '
+                const = '' if marker or '(' in descriptor else 'const '
                 descriptors.append(f'{const}HostParameter<{typ}>.{kind}({quote(arg.arg)}, {descriptor}{suffix})')
                 if kind in ('varArgs', 'varKeywords'):
                     builders.append(f'{kind}({quote(arg.arg)}, {descriptor})')
@@ -568,7 +719,7 @@ class Lowering:
                     builders.append(f'{operation}({descriptors[-1]})')
             lines.append('}')
             self.context = fn.name + '.return'
-            result, descriptor = self.scalar_descriptor(fn.returns)
+            result, descriptor = self.descriptor(fn.returns)
             is_async = isinstance(fn, ast.AsyncFunctionDef)
             callback_result = f'Future<{result}>' if is_async else result
             docs = ast.get_docstring(fn)
@@ -611,6 +762,11 @@ class Lowering:
         return self.checked_output('\n'.join(lines))
 
     def emit(self):
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.arg):
+                self.validate_type_constraints(node.annotation)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                self.validate_type_constraints(node.returns)
         scalar_functions = self.scalar_functions()
         self.context = ''
         if scalar_functions is not None:

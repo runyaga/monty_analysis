@@ -2,6 +2,9 @@ import 'dart:typed_data';
 
 import 'package:dart_monty/dart_monty.dart';
 
+part 'types.g.dart';
+part 'types_module.g.dart';
+part 'types_probe.dart';
 part 'surface.g.dart';
 part 'module.g.dart';
 part 'defaults.g.dart';
@@ -211,6 +214,7 @@ Future<void> checkDefaults() async {
 
 Future<void> main() async {
   await checkDefaults();
+  await checkTypes();
   check(_$SurfaceGreetShape.parameters.length == 3, 'handler-free shape');
   final declarations = _$surfaceFunctions(
     $greet: (args) => '${args.firstName}:${args.count}:${args.loud}',
