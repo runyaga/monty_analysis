@@ -40,6 +40,8 @@ void main() {
   });
   test('directives reject unsupported schemes and unresolved references', () {
     for (final uri in [
+      'src%2Fhostgen/hostgen.dart',
+      'dart:missing_round7',
       'file:///tmp/omitted.dart',
       'https://example.com/omitted.dart',
       'data:text/plain,omitted',
@@ -557,6 +559,106 @@ class MontyPlugin extends Plugin {
       await hosted.close();
     }
   }, timeout: const Timeout(Duration(minutes: 2)));
+
+  for (final uri in ['src%2Fhostgen/hostgen.dart', 'dart:missing_round7']) {
+    test(
+      'archive compiler rejects $uri without the static pre-check',
+      () async {
+        final server = await LocalHostedRehearsal.start();
+        final fixture = Directory('${server.temporary.path}/fixture')
+          ..createSync();
+        try {
+          File('${fixture.path}/pubspec.yaml')
+              .writeAsStringSync('''name: archive_fixture
+version: 0.160.0
+environment:
+  sdk: ^3.14.0
+''');
+          Directory('${fixture.path}/lib/src/src/hostgen')
+              .createSync(recursive: true);
+          File('${fixture.path}/lib/public.dart').writeAsStringSync('library;');
+          File('${fixture.path}/lib/src/private.dart')
+              .writeAsStringSync("import '$uri';");
+          File('${fixture.path}/lib/src/src/hostgen/hostgen.dart')
+              .writeAsStringSync('library;');
+          await server.stage(fixture.path);
+          await expectLater(
+            server.checkArchiveToolchain(
+              'archive_fixture',
+              staticPrecheck: false,
+            ),
+            throwsA(
+              isA<StateError>().having(
+                (error) => error.message,
+                'compiler failure',
+                contains(
+                  'toolchain compile kernel all.dart -o all.dill failed',
+                ),
+              ),
+            ),
+          );
+          expect(server.downloads['archive_fixture'], greaterThan(0));
+        } finally {
+          await server.close();
+        }
+      },
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+  }
+
+  for (final present in [true, false]) {
+    test(
+      'archive runtime loads assets through the real helper: $present',
+      () async {
+        final server = await LocalHostedRehearsal.start();
+        final fixture = Directory('${server.temporary.path}/fixture')
+          ..createSync();
+        try {
+          File('${fixture.path}/pubspec.yaml')
+              .writeAsStringSync('''name: monty_analysis
+version: 0.160.0
+environment:
+  sdk: ^3.14.0
+''');
+          Directory('${fixture.path}/lib/src').createSync(recursive: true);
+          File('lib/src/package_asset.dart')
+              .copySync('${fixture.path}/lib/src/package_asset.dart');
+          File('${fixture.path}/lib/public.dart')
+              .writeAsStringSync('''import 'src/package_asset.dart';
+Future<void> read() async { await packageAssetFile('asset.txt'); }
+''');
+          if (present)
+            File('${fixture.path}/asset.txt')
+                .writeAsStringSync('asset contents');
+          await server.stage(fixture.path);
+          final check = server.checkArchiveToolchain(
+            tool,
+            staticPrecheck: false,
+          );
+          if (present) {
+            await check;
+          } else {
+            await expectLater(
+              check,
+              throwsA(
+                isA<StateError>().having(
+                  (error) => error.message,
+                  'asset load failure',
+                  allOf(
+                    contains('toolchain all.dill failed'),
+                    contains('asset.txt'),
+                  ),
+                ),
+              ),
+            );
+          }
+        } finally {
+          await server.close();
+        }
+      },
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+  }
 
   test('success requires exit zero and an explicit zero warning count', () {
     expect(

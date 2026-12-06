@@ -39,5 +39,5 @@ jobs:
         working-directory: monty_analysis/plugin
       - run: python3 -m unittest discover -s test -p 'test*.py'
       - run: python3 test/fixtures/runtime_consumer/verify.py
-      - name: Check hosted packages
+      - name: Compile archives and check hosted packages
         run: bash tool/check_packages_ci.sh

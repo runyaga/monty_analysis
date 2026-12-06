@@ -1047,3 +1047,42 @@ Output tails:
 The native checker Dart test skips because its binary asset is absent.
 The Python runtime-consumer test skips because its external runtime checkout is absent.
 The default hosted plugin dry run requires monty_analysis on pub.dev.
+
+
+## 2026-12-06: Archive toolchain checks
+
+The default package check creates pub archives and extracts each archive into a clean directory.
+An isolated consumer fetches each archive through the local hosted server with `dart pub get`.
+Public library imports require `dart analyze --fatal-infos`.
+A generated entrypoint imports every library under `lib/`, including `src/`.
+The checker compiles that entrypoint to kernel and runs it to load every literal `packageAssetFile` path.
+Every toolchain failure fails the check. CI invokes the default check.
+The static pre-check rejects percent signs in directive URIs.
+SDK directive names come from the running SDK's `lib/libraries.json`.
+Both round 7 fixtures fail kernel compilation with the static pre-check disabled.
+Asset regressions cover successful reads and missing files through the real helper.
+`--local-hosted` also selects the local server for hosted publication dry runs.
+README describes the default checks and the publication option.
+
+Acceptance commands run from a fresh copy without Git metadata, dependency caches, or build outputs.
+The plugin uses its local dependency override for analysis and tests.
+Commands use `dart --suppress-analytics`.
+Output tails:
+
+- Root `dart analyze --fatal-infos`: exit 0, `No issues found!`.
+- Root `dart test --reporter expanded`: exit 0, `00:27 +36 ~1: All tests passed!`.
+- Plugin `dart analyze --fatal-infos`: exit 0, `No issues found!`.
+- Plugin `dart test --reporter expanded`: exit 0, `00:00 +38: All tests passed!`.
+- `dart run tool/check_packages.dart`: exit 69, `BLOCKED_ON_PUBLISH: publish monty_analysis before the plugin.`
+- Root archive toolchain: `PASSED (4 libraries, 7 assets)`.
+- Plugin archive toolchain: `PASSED (2 libraries, 7 assets)`.
+- Hosted plugin consumer: exit 0, `No issues found!`.
+- `python3 -m unittest discover -s test -p 'test*.py'`: exit 0, `Ran 84 tests`, `OK (skipped=1)`.
+- Dart formatting, shell syntax, and `git diff --check`: exit 0.
+
+The full package check takes 29.7 seconds. The earlier successful run takes 50.5 seconds.
+Both runs use isolated hosted caches. Network and analyzer startup affect elapsed time.
+The native checker Dart test skips because its binary asset is absent.
+The Python runtime-consumer test skips because its external runtime checkout is absent.
+Only the pub.dev plugin dry run reports `BLOCKED_ON_PUBLISH`.
+Both local archive checks pass. The hosted plugin dry run requires monty_analysis on pub.dev.

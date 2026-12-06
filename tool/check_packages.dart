@@ -45,6 +45,23 @@ PublishStatus publishStatus(String name, int code, String output) {
   return PublishStatus.failed;
 }
 
+final Set<String> sdkLibraryUris = _readSdkLibraryUris();
+
+Set<String> _readSdkLibraryUris() {
+  final executable = File(Platform.resolvedExecutable)
+      .resolveSymbolicLinksSync();
+  final sdk = File(executable).parent.parent;
+  final libraries = jsonDecode(
+    File('${sdk.path}/lib/libraries.json').readAsStringSync(),
+  ) as Map<String, dynamic>;
+  return {
+    for (final platform in libraries.values.whereType<Map<String, dynamic>>())
+      for (final name
+          in (platform['libraries'] as Map<String, dynamic>? ?? {}).keys)
+        'dart:$name',
+  };
+}
+
 // Published sources name package assets through literal helper calls.
 class _ArchiveReferences extends RecursiveAstVisitor<void> {
   _ArchiveReferences(
@@ -126,11 +143,15 @@ class _ArchiveReferences extends RecursiveAstVisitor<void> {
     if (uri.hasAuthority ||
         uri.hasQuery ||
         uri.hasFragment ||
-        value.contains(r'\')) {
+        value.contains(r'\') ||
+        value.contains('%')) {
       reject(literal, 'unsupported directive URI');
     }
     switch (uri.scheme) {
       case 'dart':
+        if (!sdkLibraryUris.contains(value)) {
+          reject(literal, 'unknown SDK library');
+        }
         return;
       case 'package':
         final package = uri.pathSegments.firstOrNull;
@@ -406,7 +427,10 @@ class LocalHostedRehearsal {
       result.exitCode == 0,
       'Cannot create local hosted archive: ${result.stderr}',
     );
-    final archive = file.readAsBytesSync();
+    registerArchive(name, file.readAsBytesSync(), spec);
+  }
+
+  void registerArchive(String name, List<int> archive, YamlMap spec) {
     archives[name] = archive;
     versions[name] = {
       'version': '0.160.0',
@@ -451,6 +475,125 @@ class LocalHostedRehearsal {
     } finally {
       await request.response.close();
     }
+  }
+
+  Future<void> checkArchiveToolchain(
+    String name, {
+    bool staticPrecheck = true,
+  }) async {
+    final extracted = Directory('${temporary.path}/extracted-$name')
+      ..createSync();
+    final archive = File('${temporary.path}/toolchain-$name.tar.gz')
+      ..writeAsBytesSync(archives[name]!);
+    final unpack = await Process.run('tar', [
+      '-xzf',
+      archive.path,
+      '-C',
+      extracted.path,
+    ]);
+    require(unpack.exitCode == 0, '$name extraction failed: ${unpack.stderr}');
+    final sources = <String, String>{};
+    for (final file in extracted.listSync(recursive: true).whereType<File>()) {
+      if (file.path.endsWith('.dart')) {
+        sources[file.path.substring(extracted.path.length + 1)] = file
+            .readAsStringSync();
+      }
+    }
+    final consumer = Directory('${temporary.path}/consumer-$name')
+      ..createSync();
+    File('${consumer.path}/pubspec.yaml')
+        .writeAsStringSync('''name: archive_consumer
+environment:
+  sdk: ^3.14.0
+dependencies:
+  $name: 0.160.0
+''');
+    final environment = {
+      'PUB_HOSTED_URL': url,
+      'PUB_CACHE': '${temporary.path}/toolchain-cache',
+      'DART_DATA_HOME': '${temporary.path}/dart-data',
+    };
+    Future<void> run(List<String> args) async {
+      final result = await Process.run(
+        Platform.resolvedExecutable,
+        [if (!args.first.endsWith('.dill')) '--suppress-analytics', ...args],
+        workingDirectory: consumer.path,
+        environment: environment,
+      );
+      final output = '${result.stdout}${result.stderr}';
+      stdout.writeln(
+        '$name toolchain ${args.join(' ')} exit ${result.exitCode}',
+      );
+      stdout.write(output);
+      require(
+        result.exitCode == 0,
+        '$name toolchain ${args.join(' ')} failed:\n$output',
+      );
+    }
+
+    await run(['pub', 'get']);
+    if (staticPrecheck) {
+      final roots = resolvedPackageRoots(
+        File('${consumer.path}/.dart_tool/package_config.json'),
+      );
+      checkArchiveReferences(
+        name,
+        sources,
+        {
+          for (final package in archives.keys)
+            if (roots[package] case final libraryRoot?)
+              package: {
+                for (final file in Directory.fromUri(
+                  libraryRoot.resolve('../'),
+                ).listSync(recursive: true).whereType<File>())
+                  file.path.substring(
+                    libraryRoot.resolve('../').toFilePath().length,
+                  ),
+              },
+        },
+        hostedDependencies:
+            (pubspec(extracted.path)['dependencies'] as YamlMap?)?.keys
+                .cast<String>()
+                .toSet() ??
+            {},
+        hostedPackageRoots: roots,
+      );
+    }
+    final libraries = <String>[];
+    final assets = _AssetCalls();
+    for (final entry in sources.entries) {
+      final unit = parseString(
+        content: entry.value,
+        throwIfDiagnostics: false,
+      ).unit;
+      unit.accept(assets);
+      if (entry.key.startsWith('lib/') &&
+          !unit.directives.any((directive) => directive is PartOfDirective)) {
+        libraries.add(entry.key.substring(4));
+      }
+    }
+    libraries.sort();
+    String imports(Iterable<String> paths) => [
+      '// ignore_for_file: unused_import, implementation_imports',
+      for (final (index, path) in paths.indexed)
+        "import 'package:$name/$path' as library$index;",
+    ].join('\n');
+    File('${consumer.path}/public.dart').writeAsStringSync(
+      imports(libraries.where((path) => !path.startsWith('src/'))),
+    );
+    await run(['analyze', '--fatal-infos', 'public.dart']);
+    File('${consumer.path}/all.dart').writeAsStringSync('''${imports(libraries)}
+${assets.paths.isEmpty ? '' : "import 'package:monty_analysis/src/package_asset.dart' as assets;"}
+Future<void> main() async {
+${assets.paths.map((path) => '  (await assets.packageAssetFile(${jsonEncode(path)})).readAsStringSync();').join('\n')}
+}
+''');
+    await run(['compile', 'kernel', 'all.dart', '-o', 'all.dill']);
+    await run(['all.dill']);
+    require((downloads[name] ?? 0) > 0, '$name archive was not downloaded');
+    stdout.writeln(
+      '$name archive toolchain PASSED (${libraries.length} libraries, ${assets.paths.length} assets).',
+    );
   }
 
   Future<ProcessResult> analyzeConsumer() async {
@@ -498,38 +641,64 @@ final plugin = MontyPlugin();
   }
 }
 
+// The toolchain loads each literal asset through the installed helper.
+class _AssetCalls extends RecursiveAstVisitor<void> {
+  final paths = <String>{};
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    if (node.methodName.name == 'packageAssetFile' &&
+        node.argumentList.arguments.length == 1) {
+      final argument = node.argumentList.arguments.single;
+      if (argument is StringLiteral && argument.stringValue != null) {
+        paths.add(argument.stringValue!);
+      }
+    }
+    super.visitMethodInvocation(node);
+  }
+}
+
 Future<void> main(List<String> arguments) async {
   require(
     arguments.every((arg) => arg == '--local-hosted'),
     'Usage: dart run tool/check_packages.dart [--local-hosted]',
   );
-  final local = arguments.contains('--local-hosted')
-      ? await LocalHostedRehearsal.start()
-      : null;
+  final local = await LocalHostedRehearsal.start();
   try {
-    await _checkPackages(local);
+    await _checkPackages(
+      local,
+      localPublication: arguments.contains('--local-hosted'),
+    );
   } finally {
-    await local?.close();
+    await local.close();
   }
 }
 
-Future<void> _checkPackages(LocalHostedRehearsal? local) async {
+Future<void> _checkPackages(
+  LocalHostedRehearsal local, {
+  required bool localPublication,
+}) async {
   final staging = Directory.systemTemp.createTempSync('a5-hosted-');
   try {
-    await _checkStagedPackages(local, staging);
+    await _checkStagedPackages(
+      local,
+      staging,
+      localPublication: localPublication,
+    );
   } finally {
     staging.deleteSync(recursive: true);
   }
 }
 
 Future<void> _checkStagedPackages(
-  LocalHostedRehearsal? local,
-  Directory staging,
-) async {
+  LocalHostedRehearsal local,
+  Directory staging, {
+  required bool localPublication,
+}) async {
   final archives = <String, Set<String>>{};
   final environment = <String, String>{
-    if (local != null) 'PUB_HOSTED_URL': local.url,
-    if (local != null) 'PUB_CACHE': '${local.temporary.path}/cache',
+    if (localPublication) 'PUB_HOSTED_URL': local.url,
+    if (localPublication) 'PUB_CACHE': '${local.temporary.path}/cache',
   };
   final root = File.fromUri(Platform.script).parent.parent.path;
   final statuses = <PublishStatus>[];
@@ -629,20 +798,30 @@ Future<void> _checkStagedPackages(
     );
     record('$name worktree', publishStatus(name, result.exitCode, output));
 
-    final paths = <String>{};
-    final parents = <String>[];
-    final row = RegExp(r'^([│ ]*)[├└]── (.+?)(?: \([^)]*\))?$');
-    for (final line in output.split('\n')) {
-      final match = row.firstMatch(line);
-      if (match == null) continue;
-      final depth = match[1]!.length ~/ 4;
-      require(depth <= parents.length, 'Unexpected pub file tree: $line');
-      parents.length = depth;
-      parents.add(match[2]!);
-      paths.add(parents.join('/'));
-    }
-    paths.removeWhere((path) => !File('$directory/$path').existsSync());
-    require(paths.isNotEmpty, '$name has no published file list');
+    final archiveFile = File('${staging.path}/$name.tar.gz');
+    final pack = await Process.run(Platform.resolvedExecutable, [
+      '--suppress-analytics',
+      'pub',
+      'publish',
+      '--skip-validation',
+      '--to-archive=${archiveFile.path}',
+    ], workingDirectory: directory);
+    require(
+      pack.exitCode == 0,
+      '$name archive creation failed: ${pack.stdout} ${pack.stderr}',
+    );
+    final staged = Directory('${staging.path}/$name')..createSync();
+    final unpack = await Process.run('tar', [
+      '-xzf',
+      archiveFile.path,
+      '-C',
+      staged.path,
+    ]);
+    require(unpack.exitCode == 0, '$name extraction failed: ${unpack.stderr}');
+    final paths = {
+      for (final file in staged.listSync(recursive: true).whereType<File>())
+        file.path.substring(staged.path.length + 1),
+    };
     for (final path in [
       'pubspec.yaml',
       'README.md',
@@ -686,17 +865,11 @@ Future<void> _checkStagedPackages(
     final sources = {
       for (final path in paths)
         if (path.endsWith('.dart'))
-          path: File('$directory/$path').readAsStringSync(),
+          path: File('${staged.path}/$path').readAsStringSync(),
     };
-    final staged = Directory('${staging.path}/$name')..createSync();
-    for (final path in paths) {
-      final target = File('${staged.path}/$path');
-      target.parent.createSync(recursive: true);
-      File('$directory/$path').copySync(target.path);
-    }
-    if (local != null) await local.stage(staged.path);
+    local.registerArchive(name, archiveFile.readAsBytesSync(), spec);
     final overrides = File('${staged.path}/pubspec_overrides.yaml');
-    if (local == null) {
+    if (!localPublication) {
       // Archive dependencies resolve from staged files before publication.
       final archivedDependencies = hostedDependencies.where(
         archives.containsKey,
@@ -757,7 +930,10 @@ Future<void> _checkStagedPackages(
     );
     record('$name hosted', publishStatus(name, hosted.exitCode, hostedOutput));
   }
-  if (local != null) {
+  for (final name in ['monty_analysis', 'monty_analysis_plugin']) {
+    await local.checkArchiveToolchain(name);
+  }
+  {
     final consumer = await local.analyzeConsumer();
     stdout.writeln('Hosted plugin consumer analyze exit ${consumer.exitCode}');
     stdout.write(consumer.stdout);
