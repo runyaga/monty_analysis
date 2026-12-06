@@ -26,7 +26,7 @@ packages:
     source: hosted
     version: "14.3.0"
   analyzer_plugin:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: analyzer_plugin
       sha256: "521fbb02dada7d99d0fc6d10e4b501a07ae1d39ff2a850afbd0ec2279fb81f5c"
