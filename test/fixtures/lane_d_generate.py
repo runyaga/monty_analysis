@@ -12,7 +12,7 @@ JOB = dict(name='laneNames', library='native_lane_d_test.dart',
            source_path='fixtures/lane_d_names.pyi',
            source=(ROOT / 'lane_d_names.pyi').read_text(),
            inline=True, form='source', integers='int',
-           aliases={'class_': 'classValue', 'café': 'cafe'})
+           aliases={'class_': 'classValue', 'coffee_count': 'cafe'})
 
 
 def generate(root):

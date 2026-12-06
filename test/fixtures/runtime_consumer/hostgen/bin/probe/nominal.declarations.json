@@ -17,12 +17,12 @@
     {
       "docstring": null,
       "name": "create",
-      "signature": "def create() -> Token:\n    ..."
+      "signature": "def create() -> str:\n    ..."
     },
     {
       "docstring": null,
       "name": "read",
-      "signature": "def read(value: Token) -> str:\n    ..."
+      "signature": "def read(value: str) -> str:\n    ..."
     }
   ],
   "default_state_version": 1,

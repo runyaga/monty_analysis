@@ -20,21 +20,13 @@ final class PythonStubs {
 @PythonStubs()
 const free = 'def free_order(first: int, second: int) -> int: ...';
 
-final class Token {
-  const Token(this.value);
-  final String value;
-}
-
-final class TokenCodec implements HostCodec<Token, MontyValue> {
-  @override
-  MontyValue encode(Token value) => MontyString(value.value);
-  @override
-  Token decode(MontyValue value) => Token((value as MontyString).value);
-}
-
 ExternalModule manualRuntime() => ExternalModule.declared(
   'runtime',
+  all: ['order', 'defaults', 'collect', 'union', 'omitted', '_hidden'],
   functions: [
+    HostSignature.parameter(
+      const HostParameter.positionalOrKeyword('x', HostTypes.intValue),
+    ).returns(HostTypes.intValue).bindSync('_hidden', (_, value) => value),
     HostSignature.parameter(
           const HostParameter.positionalOrKeyword('first', HostTypes.intValue),
         )
@@ -83,36 +75,27 @@ ExternalModule manualRuntime() => ExternalModule.declared(
   ],
 );
 
-ExternalModule manualNominal(TokenCodec codec) {
-  final type = HostTypes.nominal<Token, MontyValue>(
-    'nominal.Token',
-    payload: HostTypes.any,
-    codec: codec,
-    codecId: 'nominal.Token',
-    codecVersion: 1,
-  );
-  return ExternalModule.declared(
-    'nominal',
-    functions: [
-      HostSignature.empty()
-          .returns(type)
-          .bindSync('create', (_, _) => const Token('token')),
-      HostSignature.parameter(HostParameter.positionalOrKeyword('value', type))
-          .returns(HostTypes.string)
-          .bindSync('read', (_, value) => value.value),
-    ],
-  );
-}
+ExternalModule manualNominal() => ExternalModule.declared(
+  'nominal',
+  functions: [
+    HostSignature.empty()
+        .returns(HostTypes.string)
+        .bindSync('create', (_, _) => 'token'),
+    HostSignature.parameter(
+      const HostParameter.positionalOrKeyword('value', HostTypes.string),
+    ).returns(HostTypes.string).bindSync('read', (_, value) => value),
+  ],
+);
 
 Future<void> main() async {
   final worker = Platform.environment['DART_MONTY_WORKER'];
   final library =
       worker != null && ['.dylib', '.so', '.dll'].any(worker.endsWith);
-  final codec = TokenCodec();
   final freeBindings = _$freeFunctions(
     $freeOrder: (_, args) => args.first * 10 + args.second,
   );
   final generated = _$runtimeModule(
+    $hidden: (_, args) => args.x,
     $order: (call, args) {
       if (call.invocationId.isEmpty) throw StateError('missing invocation ID');
       return args.first * 10 + args.second;
@@ -127,13 +110,13 @@ Future<void> main() async {
     $omitted: (_, args) => args.value.isPresent,
   );
   final nominal = _$nominalModule(
-    supplement: _$NominalSupplement(codec: codec),
-    $create: (_, _) => const Token('token'),
-    $read: (_, args) => args.value.value,
+    $create: (_, _) => 'token',
+    $read: (_, args) => args.value,
   );
   const script = '''
 import runtime
 import nominal
+assert runtime._hidden(1) == 1
 assert runtime.order(2, 7) == 27
 assert runtime.order(7, 2) == 72
 assert runtime.defaults() == 7
@@ -150,7 +133,7 @@ assert nominal.read(nominal.create()) == 'token'
     (pool) async {
       for (final modules in [
         [generated, nominal],
-        [manualRuntime(), manualNominal(codec)],
+        [manualRuntime(), manualNominal()],
       ]) {
         await pool.withSession(
           (session) async {

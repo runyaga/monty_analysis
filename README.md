@@ -59,7 +59,7 @@ The plugin checks annotated declarations and libraries configured through
 For a file-based declaration, configure `dart_monty.hostgen` in the
 application's `pubspec.yaml`. The named library imports the applicable
 `dart_monty` host APIs and declares its generated file with a `part` directive.
-The supplement file provides any codecs or policies the declaration needs.
+The supplement file provides typed default recipes and policies required by the declaration.
 
 ```yaml
 dart_monty:
@@ -78,6 +78,8 @@ Registration uses `HostSignature.bindSync` and preserves Python names and docstr
 Classes, decorators, re-exports and annotated module values require hand-written declarations.
 Async generation requires the runtime's `bindAsync` and `HostRecovery` APIs.
 The H5 runtime supplies synchronous binding only.
+Nominal codec annotations fail generation because the runtime cannot resolve their declared hints.
+Python identifiers must normalize to ASCII for runtime stub scanning.
 
 ## Enable analyzer checks
 

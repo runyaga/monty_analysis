@@ -12,3 +12,6 @@ def union(value: int | str) -> int | str:
 
 def omitted(*, value: HostOptional[int | None]) -> bool:
     ...
+
+def _hidden(x: int) -> int:
+    ...

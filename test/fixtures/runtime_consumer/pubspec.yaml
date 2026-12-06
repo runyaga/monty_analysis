@@ -13,10 +13,8 @@ dart_monty:
       library: bin/probe.dart
       stubs: runtime.pyi
       integers: int
+      aliases:
+        _hidden: hidden
     nominal:
       library: bin/probe.dart
       stubs: nominal.pyi
-      codecs:
-        Token:
-          type: Token
-          member: codec

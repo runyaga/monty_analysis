@@ -38,33 +38,13 @@ final class _$UnionsModuleNestedArgs {
 }
 final _$UnionsModuleNestedSignature = HostSignature.parameter(HostParameter<HostUnion>.positionalOrKeyword('value', HostTypes.union([HostTypes.intValue, HostTypes.string, HostTypes.bytes]))).returns(HostTypes.union([HostTypes.intValue, HostTypes.string, HostTypes.bytes]));
 final _$UnionsModuleNestedShape = _$UnionsModuleNestedSignature.shape;
-final class _$UnionsModuleNominalArgs {
-  const _$UnionsModuleNominalArgs(this.value);
-  final Token value;
-}
-HostSignature<Token, Token> _$UnionsModuleNominalSignature(_$UnionsModuleSupplement supplement) => HostSignature.parameter(HostParameter<Token>.positionalOrKeyword('value', HostTypes.nominal<Token, MontyValue>('unions_module.Token', payload: HostTypes.any, codec: supplement.tokenCodec, codecId: 'unions_module.Token', codecVersion: 1), defaultValue: supplement.nominalValueDefault)).returns(HostTypes.nominal<Token, MontyValue>('unions_module.Token', payload: HostTypes.any, codec: supplement.tokenCodec, codecId: 'unions_module.Token', codecVersion: 1));
-HostCallableShape _$UnionsModuleNominalShape(_$UnionsModuleSupplement supplement) => _$UnionsModuleNominalSignature(supplement).shape;
-final class _$UnionsModuleWrappedArgs {
-  const _$UnionsModuleWrappedArgs(this.value);
-  final List<HostUnion> value;
-}
-HostSignature<List<HostUnion>, Map<String, Token>> _$UnionsModuleWrappedSignature(_$UnionsModuleSupplement supplement) => HostSignature.parameter(HostParameter<List<HostUnion>>.positionalOrKeyword('value', HostTypes.list(HostTypes.union([HostTypes.nominal<Token, MontyValue>('unions_module.Token', payload: HostTypes.any, codec: supplement.tokenCodec, codecId: 'unions_module.Token', codecVersion: 1), HostTypes.string])))).returns(HostTypes.map(HostTypes.string, HostTypes.nominal<Token, MontyValue>('unions_module.Token', payload: HostTypes.any, codec: supplement.tokenCodec, codecId: 'unions_module.Token', codecVersion: 1)));
-HostCallableShape _$UnionsModuleWrappedShape(_$UnionsModuleSupplement supplement) => _$UnionsModuleWrappedSignature(supplement).shape;
-final class _$UnionsModuleSupplement {
-  const _$UnionsModuleSupplement({required this.tokenCodec, required this.nominalValueDefault});
-  final HostCodec<Token, MontyValue> tokenCodec;
-  final HostDefault<Token> nominalValueDefault;
-}
 ExternalModule _$unions_moduleModule({
-  required _$UnionsModuleSupplement supplement,
   required HostUnion Function(HostCall call, _$UnionsModuleScalarArgs args) $scalar,
   required HostUnion? Function(HostCall call, _$UnionsModuleNullableArgs args) $nullable,
   required HostUnion Function(HostCall call, _$UnionsModuleContainersArgs args) $containers,
   required HostUnion Function(HostCall call, _$UnionsModuleLiteralsArgs args) $literals,
   required HostUnion Function(HostCall call, _$UnionsModuleOverlapsArgs args) $overlaps,
   required HostUnion Function(HostCall call, _$UnionsModuleNestedArgs args) $nested,
-  required Token Function(HostCall call, _$UnionsModuleNominalArgs args) $nominal,
-  required Map<String, Token> Function(HostCall call, _$UnionsModuleWrappedArgs args) $wrapped,
 }) {
   return ExternalModule.declared('unions_module',
     docstring: null, functions: [
@@ -80,10 +60,6 @@ ExternalModule _$unions_moduleModule({
       (call, value) => $overlaps(call, _$UnionsModuleOverlapsArgs(value)), docstring: null),
     _$UnionsModuleNestedSignature.bindSync('nested',
       (call, value) => $nested(call, _$UnionsModuleNestedArgs(value)), docstring: null),
-    _$UnionsModuleNominalSignature(supplement).bindSync('nominal',
-      (call, value) => $nominal(call, _$UnionsModuleNominalArgs(value)), docstring: null),
-    _$UnionsModuleWrappedSignature(supplement).bindSync('wrapped',
-      (call, value) => $wrapped(call, _$UnionsModuleWrappedArgs(value)), docstring: null),
   ]);
 }
 abstract interface class _$UnionsModuleHost {
@@ -93,6 +69,4 @@ abstract interface class _$UnionsModuleHost {
   HostUnion literals(HostCall call, _$UnionsModuleLiteralsArgs args);
   HostUnion overlaps(HostCall call, _$UnionsModuleOverlapsArgs args);
   HostUnion nested(HostCall call, _$UnionsModuleNestedArgs args);
-  Token nominal(HostCall call, _$UnionsModuleNominalArgs args);
-  Map<String, Token> wrapped(HostCall call, _$UnionsModuleWrappedArgs args);
 }

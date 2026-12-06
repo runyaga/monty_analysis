@@ -1,5 +1,6 @@
 """Frozen hostgen lowering. CPython parses contracts and never executes them."""
 import ast
+import builtins
 import json
 import keyword
 import math
@@ -43,6 +44,8 @@ CORE_ANNOTATIONS = {'override', 'deprecated', 'pragma'}
 PORTABLE_INT_LIMIT = 1 << 53
 # Match the runtime's python_rules.dart sandbox module names.
 SANDBOX_MODULE_NAMES = set('asyncio base64 binascii bisect collections copy csv dataclasses datetime decimal functools gc hashlib itertools json math os pathlib posixpath random re sys time tomllib typing unicodedata'.split())
+# Inline dispatch cannot replace interpreter builtin bindings.
+INLINE_BUILTIN_NAMES = frozenset(dir(builtins))
 
 
 class Lowering:
@@ -62,12 +65,31 @@ class Lowering:
         normalized = unicodedata.normalize('NFKC', job['name'])
         if normalized != job['name']:
             self.config_error('name', f'module name normalizes to {normalized!r}. Use that spelling in the configuration')
-        if not job['inline'] and job['name'].split('.')[0] in SANDBOX_MODULE_NAMES:
+        if not job['name'].isascii():
+            self.config_error('name', 'runtime stub scanner requires ASCII module names. Rename the Python module')
+        if not job['inline'] and any(part in SANDBOX_MODULE_NAMES for part in job['name'].split('.')):
             self.config_error('name', f'invalid module name: {job["name"]}. Choose a name not provided by the sandbox')
+        if not job['inline'] and '__all__' in job['name'].split('.')[1:]:
+            self.config_error('name', 'invalid module name: __all__ is reserved for module exports. Rename that path segment')
         for node in ast.walk(self.tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 if not node.name.isidentifier() or keyword.iskeyword(node.name):
                     self.error(node, f'invalid function name: {node.name}. Use a Python identifier that is not a Python keyword')
+                if not job['inline'] and node.name == '__all__':
+                    self.error(node, '__all__ is reserved for module exports. Rename the function or use inline registration')
+                if job['inline'] and node.name in INLINE_BUILTIN_NAMES:
+                    self.error(node, f'inline function {node.name} shadows a Python builtin. Use module registration or rename the function')
+            spelling = (node.name if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) else
+                        node.arg if isinstance(node, ast.arg) else None)
+            if spelling is not None and not spelling.isascii():
+                self.error(node, f'runtime stub scanner requires ASCII identifiers: {spelling}. '
+                           'Rename the Python identifier. Dart aliases do not change Python spelling')
+            if isinstance(node, ast.alias):
+                binding = node.asname or node.name.split('.')[0]
+                if not node.name.isascii() or not binding.isascii():
+                    self.error(node, 'runtime stub scanner requires ASCII import names. Rename the Python import')
+                if not binding.isidentifier() or keyword.iskeyword(binding):
+                    self.error(node, f'invalid import binding: {binding}. Rename the import alias')
             if isinstance(node, ast.arg):
                 if not node.arg.isidentifier() or keyword.iskeyword(node.arg):
                     self.error(node, f'invalid parameter name: {node.arg}. Use a Python identifier that is not a Python keyword')
@@ -92,6 +114,12 @@ class Lowering:
                     self.error(node, 'top-level annotated values are unsupported. Remove the value and use hand-written declarations, or declare a type alias with TypeAlias')
                 if node.value is None:
                     self.error(node, 'type alias requires a value. Use Name: TypeAlias = T')
+                if node.target.id in {'type', 'match', 'case', '_'}:
+                    self.error(node, f'runtime stub scanner cannot classify type alias {node.target.id}. Rename the Python alias')
+                if not node.target.id.isascii():
+                    self.error(node, 'runtime stub scanner requires ASCII type alias names. Rename the Python alias')
+                if keyword.iskeyword(node.target.id):
+                    self.error(node, 'type alias name is a Python keyword. Rename the alias')
                 self.aliases[node.target.id] = node.value
         self.codecs = job.get('codecs', {})
         for annotation, policy in self.codecs.items():
@@ -217,13 +245,9 @@ class Lowering:
                               uses_supplement=any(arm.uses_supplement for arm in arms))
         text = ast.unparse(annotation)
         if text in self.codecs:
-            policy = self.codecs[text]
-            typ = policy['type']
-            codec = self.member(policy['member'], f'HostCodec<{typ}, MontyValue>', ('codec', text), recipe=True)
             name = self.nominal_name(annotation)
-            return Descriptor(typ, (f'HostTypes.nominal<{typ}, MontyValue>({quote(name)}, payload: HostTypes.any, '
-                                    f'codec: {codec}, codecId: {quote(name)}, codecVersion: 1)'),
-                              uses_supplement=True)
+            self.error(annotation, f'nominal codec {name} cannot resolve declared hints on dart_monty 8d5e6de25. '
+                       'Replace this annotation with supported scalar or container types and remove its codec')
         if shape == 'nullable':
             while self.type_parts(children[0])[0] == 'nullable':
                 children = self.type_parts(children[0])[1]
@@ -306,6 +330,9 @@ class Lowering:
         if annotation is None:
             return
         annotation = self.resolve(annotation)
+        shape, children = self.type_parts(annotation)
+        if shape == 'nullable' and self.type_parts(children[0])[0] == 'None':
+            self.error(annotation, 'None-only unions cannot supply declared hints. Use None instead')
         if isinstance(annotation, ast.Subscript):
             name = ast.unparse(self.resolve(annotation.value)).removeprefix('typing.')
             if name in ('Union', 'Optional'):
@@ -337,6 +364,8 @@ class Lowering:
                            'Use Literal[1, 2] or Literal["a", "b"] with one base type')
             if not values or type(values[0]) not in (str, int, bool, float, bytes, type(None)):
                 self.error(annotation, 'Literal requires a nonempty set of scalar values')
+            if type(values[0]) is int and any(abs(value) >= 10 ** 4300 for value in values):
+                self.error(annotation, 'Literal integers exceed 4300 decimal digits. Use int instead')
             return
         for child in children:
             self.validate_type_constraints(child)
@@ -362,6 +391,8 @@ class Lowering:
                 self.error(node, 'classes require hand-written declarations; configure nominal codecs without a class body')
             if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id in self.aliases:
                 continue
+            if isinstance(node, getattr(ast, 'TypeAlias', ())):
+                self.error(node, 'type statements require explicit TypeAlias annotations. Use Name: TypeAlias = T without type parameters')
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 self.error(node, 'unsupported module statement. Use hand-written declarations')
             if isinstance(node, ast.AsyncFunctionDef):
@@ -676,9 +707,12 @@ class Lowering:
             lines.append('  return HostBindings(functions: [')
         else:
             parts = module_name.split('.')
-            parents = ''.join(f'ExternalModule.declared({quote(".".join(parts[:index]))}, modules: ['
+            parents = ''.join(f'ExternalModule.declared({quote(".".join(parts[:index]))}, ' +
+                              (f'all: [{quote(parts[index])}], ' if parts[index].startswith('_') else '') + 'modules: ['
                               for index in range(1, len(parts)))
             lines.append(f'  return {parents}ExternalModule.declared({quote(module_name)},')
+            if any(entry['callback'][3][0].startswith('_') for entry in entries):
+                lines.append('    all: [' + ', '.join(quote(entry['callback'][3][0]) for entry in entries) + '],')
             lines.append(f'    docstring: {quote(module_docs) if module_docs else "null"}, functions: [')
         for entry in entries:
             method, args, result, declaration = entry['callback']
@@ -791,6 +825,20 @@ class Lowering:
         scalar_functions = self.scalar_functions()
         self.context = ''
         if scalar_functions is not None:
+            names = {fn.name for fn in scalar_functions}
+            def check_hint(annotation):
+                shape, children = self.type_parts(annotation)
+                root = shape
+                if shape not in ('nullable', 'union', 'HostOptional') and root in names:
+                    self.error(annotation, f'function {root} shadows a declared annotation. Rename that function')
+                if shape != 'Literal':
+                    for child in children:
+                        check_hint(child)
+            for fn in scalar_functions:
+                for arg, _, _ in self.scalar_parameters(fn):
+                    check_hint(arg.annotation)
+                check_hint(fn.returns)
+        if scalar_functions is not None:
             return self.emit_scalars(scalar_functions)
         self.error(self.tree, 'unsupported contract. Use hand-written declarations for this surface')
 
@@ -798,7 +846,11 @@ class Lowering:
 def presentations(lowering):
     lowering.scalar_functions()
     raw_tree = copy.deepcopy(lowering.tree)
-    narrowed = copy.deepcopy(lowering.tree)
+    for fn in raw_tree.body:
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            docs = ast.get_docstring(fn, clean=False)
+            fn.body = ([ast.Expr(value=ast.Constant(value=docs))] if docs is not None else []) + [ast.Expr(value=ast.Constant(value=Ellipsis))]
+    narrowed = copy.deepcopy(raw_tree)
     capabilities = []
     for fn in narrowed.body:
         if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)): continue
@@ -869,13 +921,16 @@ def presentations(lowering):
     return {'raw.pyi': ast.unparse(raw_tree) + '\n', 'narrowed.pyi': narrow_text, 'bare.pyi': '\n'.join(bare) + '\n', 'declarations.json': json.dumps(declaration, sort_keys=True, indent=2) + '\n'}
 
 
-def agreement_probes(job):
+def agreement_probes(job, nominal_values=None):
     """Build calls that follow runtime conversion and Python parameter kinds."""
     lowering = Lowering(job)
     lowering.emit()
     rows = []
 
     def sample(annotation):
+        name = ast.unparse(lowering.resolve(annotation))
+        if name in lowering.codecs:
+            return (nominal_values or {}).get(name)
         shape, children = lowering.type_parts(annotation)
         if shape in ('nullable', 'None', 'Any'):
             return 'None'
@@ -924,6 +979,8 @@ def agreement_probes(job):
                     arguments.append(arg.arg + '=' + expression)
             return fn.name + '(' + ', '.join(arguments) + ')'
 
+        rows.append(dict(declaration=fn.name, parameter=None, case='declared-call',
+                         call=call(), expected='accepted'))
         for arg, default, kind in parameters:
             lowering.context = fn.name + '.' + arg.arg
             shape, children = lowering.type_parts(arg.annotation)

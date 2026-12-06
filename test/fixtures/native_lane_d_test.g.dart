@@ -17,7 +17,7 @@ final _$LaneNamesFetchSignature =
         )
         .and(
           HostParameter<int>.positionalOrKeyword(
-            'café',
+            'coffee_count',
             HostTypes.intValue,
             defaultValue: HostDefault<int>.value(3),
           ),

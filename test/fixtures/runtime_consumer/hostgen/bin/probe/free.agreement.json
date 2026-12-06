@@ -3,6 +3,13 @@
   "probes": [
     {
       "call": "free_order(first=1, second=1)",
+      "case": "declared-call",
+      "declaration": "free_order",
+      "expected": "accepted",
+      "parameter": null
+    },
+    {
+      "call": "free_order(first=1, second=1)",
       "case": "declared",
       "declaration": "free_order",
       "expected": "accepted",

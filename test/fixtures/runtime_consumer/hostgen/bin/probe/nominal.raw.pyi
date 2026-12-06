@@ -1,5 +1,5 @@
-def create() -> Token:
+def create() -> str:
     ...
 
-def read(value: Token) -> str:
+def read(value: str) -> str:
     ...

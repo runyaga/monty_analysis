@@ -29,6 +29,12 @@
       "name": "omitted",
       "reason": null,
       "refused_parameters": []
+    },
+    {
+      "accepted": true,
+      "name": "_hidden",
+      "reason": null,
+      "refused_parameters": []
     }
   ],
   "declarations": [
@@ -56,6 +62,11 @@
       "docstring": null,
       "name": "omitted",
       "signature": "def omitted(*, value: HostOptional[int | None]) -> bool:\n    ..."
+    },
+    {
+      "docstring": null,
+      "name": "_hidden",
+      "signature": "def _hidden(x: int) -> int:\n    ..."
     }
   ],
   "default_state_version": 1,

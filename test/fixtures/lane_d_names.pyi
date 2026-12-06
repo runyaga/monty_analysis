@@ -1,4 +1,4 @@
-def fetch(class_: str, café: int = 3) -> str:
+def fetch(class_: str, coffee_count: int = 3) -> str:
     '''Keep "quoted" docs.
 Second line with \\ slash.'''
     ...

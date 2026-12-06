@@ -41,8 +41,39 @@ def generate_identifiers(emitter, runtime):
                 f'def args_case_{index}(*{spelling}: str) -> str: ...',
                 f'def kwargs_case_{index}(**{spelling}: str) -> str: ...',
             ])
-        source = 'from typing import Any, Optional, Literal\n' + '\n'.join(functions)
         for inline in (True, False):
+            selected = []
+            for function in functions:
+                name = ast.parse(function).body[0].name
+                if any(not node.arg.isascii() for node in ast.walk(ast.parse(function)) if isinstance(node, ast.arg)) or not name.isascii():
+                    try:
+                        emitter.Lowering(dict(name='identifiers', library='probe.dart', source=function,
+                            source_path='identifiers.pyi', inline=inline, form='functions', aliases=aliases)).emit()
+                    except ValueError as error:
+                        assert 'ASCII identifiers' in str(error), str(error)
+                    else:
+                        raise AssertionError(f'Accepted Unicode identifier: {name}')
+                elif inline and name in emitter.INLINE_BUILTIN_NAMES:
+                    try:
+                        emitter.Lowering(dict(name='identifiers', library='probe.dart', source=function,
+                            source_path='identifiers.pyi', inline=True, form='functions')).emit()
+                    except ValueError as error:
+                        assert 'shadows a Python builtin' in str(error), str(error)
+                    else:
+                        raise AssertionError(f'Accepted inline builtin: {name}')
+                elif name in {'Any', 'Literal', 'list', 'dict', 'tuple', 'set', 'bool', 'bytes', 'int', 'float', 'str'}:
+                    try:
+                        emitter.Lowering(dict(name='identifiers', library='probe.dart',
+                            source='from typing import Any, Optional, Literal\n' + function,
+                            source_path='identifiers.pyi', inline=inline, form='functions',
+                            aliases=aliases)).emit()
+                    except ValueError as error:
+                        assert 'shadows a declared annotation' in str(error), str(error)
+                    else:
+                        raise AssertionError(f'Accepted annotation shadow: {name}')
+                else:
+                    selected.append(function)
+            source = 'from typing import Any, Optional, Literal\n' + '\n'.join(selected)
             for form in ('functions', 'class'):
                 job = dict(name='identifiers', library='probe.dart', source=source,
                            source_path='identifiers.pyi', inline=inline, form=form,

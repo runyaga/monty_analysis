@@ -907,3 +907,92 @@ Acceptance tails:
 
 One Dart test skips because the optional native checker asset is absent.
 No files are staged or committed. No source files in dart_monty2 changed.
+
+## 2026-12-05 H5 review fixes: callable module exports
+
+Generated modules export private functions through explicit all lists.
+Parent modules export private child segments through the same mechanism.
+Every dotted module segment rejects sandbox names, invalid identifiers and Python keywords.
+Module functions and child segments reject __all__, which checkout replaces with export metadata.
+Inline functions reject Python builtin names with instructions to rename them or use module registration.
+The call probe exposes AssertionError resolving to the interpreter exception constructor instead of the inline callback.
+
+The export rule follows dart_monty2/docs/adr/NNNN-host-callable-declarations.md@5df1534b00647406bf78b8394fd490a942cfbd48.
+The ADR defines all as the ordered export list and null as the public-name policy.
+Raw stubs, declaration artifacts and manifest declaredNames retain _hidden and pass membership checks.
+The construction probe calls every declared function through its Python path and checks its result.
+Calls use agreement_probes values, including supplied nominal payloads and declarations without parameters.
+Generated cases cross private paths, dotted positions, sandbox names, registration modes and declaration forms.
+Dependency snapshots preserve imported nominal fixtures after their source test directories expire.
+
+The runtime checkout changes from 81c9d76e4 to f27f789aa during this run.
+The latter rejects the existing nominal.Token descriptor before the expanded probe starts.
+The initial runtime snapshot under /tmp supplies the diagnostic baseline without changes to dart_monty2.
+
+Acceptance tails against the current runtime f27f789aa:
+
+- `python3 -m unittest discover -s test -p 'test*.py'`: `Ran 94 tests in 6.057s`, `FAILED (failures=1)`.
+- `MONTY_ANALYSIS_REQUIRE_RUNTIME=1 python3 test/fixtures/runtime_consumer/verify.py`: `InvalidHostDeclaration(nominal.Token): Unsupported annotation: nominal.Token`.
+- `dart --suppress-analytics analyze --fatal-infos`: `No issues found!`.
+- `dart --suppress-analytics test`: `00:16 +12 ~1: All tests passed!`.
+
+Diagnostic tails with DART_MONTY2_PATH pointing to the initial runtime snapshot at 81c9d76e4:
+
+- Python discovery: `Ran 94 tests in 31.001s`, `OK`.
+- Required runtime verifier: `PASS: 739 generated cases construct, bind and call every declared function with checked results`.
+- Identifier coverage: `PASS: 592 adversarial identifier spellings with defaults and variadics in both forms and registration modes`.
+- Callback check: `PASS: generated sync callback rejects Future<int>`.
+
+The diagnostic uses the worker binary built from the initial runtime during this run.
+One Dart test skips because the optional native checker asset is absent.
+Current-runtime acceptance remains blocked on the nominal annotation contract.
+No files are staged or committed. No source files in dart_monty2 changed.
+
+
+## 2026-12-06 H5 acceptance against H6 and the stub scanner
+
+Runtime HEAD is 8d5e6de251a9eb7361eb478c1211411636b8ffbd.
+The inspected commits are f27f789aa, 8d5e6de25 and 5df1534b0.
+The ADR source is dart_monty2/docs/adr/NNNN-host-callable-declarations.md@5df1534b00647406bf78b8394fd490a942cfbd48.
+The ADR specifies qualified nominal identities and shared binding, stub and hint declarations.
+Its qualified nominal rule disagrees with H6's identifier-only constructor and frozen hint-name validation.
+Runtime code and H6 tests control this restriction.
+
+Hostgen rejects nominal codec annotations with source locations and instructions to use supported annotations and remove the codec.
+It preserves qualified identities instead of silently changing their meaning.
+Local, imported, dotted, nested and defaulted nominal shapes have rejection tests.
+The runtime consumer uses string payloads for its create/read module.
+Union fixtures contain supported union shapes and keep nominal shapes in rejection tests.
+The failing unittest is ScalarDeclarationTest.test_public_runtime_consumer.
+Its generated nominal.Token descriptor triggers the same InvalidHostDeclaration as verify.py.
+
+Every captured supported case checks typing.get_type_hints on every declared function from Python.
+Expected dictionaries derive from declared annotation ASTs and CPython types without contract execution.
+Checks preserve builtin type objects, rendered composite hints, variadic element hints and unwrapped HostOptional hints.
+The probe also checks construction, binding, calls and results for every declared function.
+Raw, narrowed and bare outputs pass through public runtime sessions with manual stub scanning.
+
+The #1004 regressions cover explicit aliases, type statements, adjacent literals, mixed literals, imports and keyword misuse.
+Hostgen rejects type statements with instructions to use explicit TypeAlias annotations.
+Soft-keyword alias targets rejected by the scanner receive rename instructions.
+Normalized keyword imports and non-ASCII Python identifiers fail before output.
+Dart aliases cannot repair rejected Python spelling.
+The lane D fixture uses an ASCII Python parameter and retains its Dart alias check.
+Stub presentations retain docstrings and replace implementation bodies with ellipses.
+H6 generation checks reject annotation shadowing, None-only unions and Literal integers beyond 4300 decimal digits.
+Private exports, dotted-segment checks, inline builtin rejection and complete call coverage remain in place.
+
+Acceptance tails against 8d5e6de25:
+
+- `python3 -m unittest discover -s test -p 'test*.py'`: `Ran 96 tests in 42.693s`, `OK`.
+- `MONTY_ANALYSIS_REQUIRE_RUNTIME=1 python3 test/fixtures/runtime_consumer/verify.py`: `PASS: 2085 generated raw, narrowed and bare stubs pass runtime scanning`.
+- The verifier reports `PASS: 695 generated cases construct, bind, call and check declared hints for every function`.
+- The verifier reports `PASS: 592 adversarial identifier spellings with defaults and variadics in both forms and registration modes`.
+- The verifier reports `PASS: generated sync callback rejects Future<int>`.
+- `dart --suppress-analytics analyze --fatal-infos`: `No issues found!`.
+- `dart --suppress-analytics test`: `00:16 +12 ~1: All tests passed!`.
+
+One Dart test skips because the optional native checker asset is absent.
+README documents the nominal and Python identifier restrictions.
+Generated fixtures and manifests match the supported surface.
+No files are staged or committed. No files in dart_monty2 are edited.

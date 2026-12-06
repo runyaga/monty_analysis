@@ -3,6 +3,13 @@
   "probes": [
     {
       "call": "order(first=1, second=1)",
+      "case": "declared-call",
+      "declaration": "order",
+      "expected": "accepted",
+      "parameter": null
+    },
+    {
+      "call": "order(first=1, second=1)",
       "case": "declared",
       "declaration": "order",
       "expected": "accepted",
@@ -136,6 +143,13 @@
     },
     {
       "call": "defaults(1)",
+      "case": "declared-call",
+      "declaration": "defaults",
+      "expected": "accepted",
+      "parameter": null
+    },
+    {
+      "call": "defaults(1)",
       "case": "declared",
       "declaration": "defaults",
       "expected": "accepted",
@@ -202,6 +216,13 @@
       "case": "unexpected-keyword",
       "declaration": "defaults",
       "expected": "TypeError",
+      "parameter": null
+    },
+    {
+      "call": "collect(1, flag=True)",
+      "case": "declared-call",
+      "declaration": "collect",
+      "expected": "accepted",
       "parameter": null
     },
     {
@@ -409,6 +430,13 @@
     },
     {
       "call": "union(value=1)",
+      "case": "declared-call",
+      "declaration": "union",
+      "expected": "accepted",
+      "parameter": null
+    },
+    {
+      "call": "union(value=1)",
       "case": "declared",
       "declaration": "union",
       "expected": "accepted",
@@ -444,6 +472,13 @@
     },
     {
       "call": "omitted(value=None)",
+      "case": "declared-call",
+      "declaration": "omitted",
+      "expected": "accepted",
+      "parameter": null
+    },
+    {
+      "call": "omitted(value=None)",
       "case": "declared",
       "declaration": "omitted",
       "expected": "accepted",
@@ -474,6 +509,83 @@
       "call": "omitted(value=None, unexpected=1)",
       "case": "unexpected-keyword",
       "declaration": "omitted",
+      "expected": "TypeError",
+      "parameter": null
+    },
+    {
+      "call": "_hidden(x=1)",
+      "case": "declared-call",
+      "declaration": "_hidden",
+      "expected": "accepted",
+      "parameter": null
+    },
+    {
+      "call": "_hidden(x=1)",
+      "case": "declared",
+      "declaration": "_hidden",
+      "expected": "accepted",
+      "parameter": "x"
+    },
+    {
+      "call": "_hidden(x='wrong')",
+      "case": "wrong-type",
+      "declaration": "_hidden",
+      "expected": "TypeError",
+      "parameter": "x"
+    },
+    {
+      "call": "_hidden(x=None)",
+      "case": "none",
+      "declaration": "_hidden",
+      "expected": "TypeError",
+      "parameter": "x"
+    },
+    {
+      "call": "_hidden(x=True)",
+      "case": "bool-for-int",
+      "declaration": "_hidden",
+      "expected": "accepted",
+      "parameter": "x"
+    },
+    {
+      "call": "_hidden(x=-9007199254740992)",
+      "case": "integer--9007199254740992",
+      "declaration": "_hidden",
+      "expected": "accepted",
+      "parameter": "x"
+    },
+    {
+      "call": "_hidden(x=9007199254740992)",
+      "case": "integer-9007199254740992",
+      "declaration": "_hidden",
+      "expected": "accepted",
+      "parameter": "x"
+    },
+    {
+      "call": "_hidden(x=-9007199254740993)",
+      "case": "integer--9007199254740993",
+      "declaration": "_hidden",
+      "expected": "TypeError",
+      "parameter": "x"
+    },
+    {
+      "call": "_hidden(x=9007199254740993)",
+      "case": "integer-9007199254740993",
+      "declaration": "_hidden",
+      "expected": "TypeError",
+      "parameter": "x"
+    },
+    {
+      "call": "_hidden()",
+      "case": "missing-required",
+      "declaration": "_hidden",
+      "expected": "TypeError",
+      "parameter": "x"
+    },
+    {
+      "call": "_hidden(x=1, unexpected=1)",
+      "case": "unexpected-keyword",
+      "declaration": "_hidden",
       "expected": "TypeError",
       "parameter": null
     }

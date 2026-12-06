@@ -8,6 +8,9 @@ import os
 import re
 import tempfile
 import unittest
+import functools
+import operator
+import typing
 from pathlib import Path
 
 
@@ -39,6 +42,47 @@ def example(lowering, annotation):
     return lowering.literal_expression(annotation, value, annotation)
 
 
+def expected_result(lowering, annotation):
+    """Describe the Python value encoded from the probe callback's result."""
+    name = ast.unparse(lowering.resolve(annotation))
+    if name in lowering.codecs:
+        identity = lowering.nominal_name(lowering.resolve(annotation))
+        return repr(dict(__host_type__=identity, __codec_id__=identity,
+                         __codec_version__=1, payload='token'))
+    shape, children = lowering.type_parts(annotation)
+    if shape in ('nullable', 'None', 'Any'):
+        return 'None'
+    if shape == 'union':
+        return expected_result(lowering, children[0])
+    if shape == 'tuple':
+        return '(' + ''.join(expected_result(lowering, child) + ',' for child in children) + ')'
+    if shape in ('list', 'set', 'dict'):
+        return {'list': '[]', 'set': 'set()', 'dict': '{}'}[shape]
+    if shape == 'Literal':
+        return repr(ast.literal_eval(children[0]))
+    return {'int': '1', 'float': '1.5', 'str': "'x'", 'bytes': "b'x'", 'bool': 'True'}[shape]
+
+
+def declared_hint(lowering, annotation):
+    """Resolve supported annotations with CPython types, without contract execution."""
+    shape, children = lowering.type_parts(annotation)
+    scalar = {'int': int, 'float': float, 'str': str, 'bytes': bytes,
+              'bool': bool, 'None': type(None), 'Any': typing.Any}
+    if shape in scalar:
+        return scalar[shape]
+    if shape == 'Literal':
+        return typing.Literal[tuple(ast.literal_eval(child) for child in children)]
+    values = [declared_hint(lowering, child) for child in children]
+    if shape == 'HostOptional':
+        return values[0]
+    if shape == 'nullable':
+        return values[0] | type(None)
+    if shape == 'union':
+        return functools.reduce(operator.or_, values)
+    container = {'list': list, 'set': set, 'dict': dict, 'tuple': tuple}[shape]
+    return container[tuple(values)]
+
+
 def verify_construction(repo, root, runtime, run):
     tests = load(repo / 'test/test_emit.py', 'construction_tests')
     emitter = tests.emit
@@ -63,7 +107,9 @@ def verify_construction(repo, root, runtime, run):
                     arg = next(arg for arg, _, _ in lowering.scalar_parameters(fn) if arg.arg == parameter)
                     lowering.context = origin[1]
                     defaults[lowering.identifier(member, arg, exact=True)] = example(lowering, arg.annotation)
-            captured[key] = (copy.deepcopy(lowering.job), output, dict(lowering.members), defaults)
+            dependencies = {name: Path(path).read_text()
+                            for name, path in lowering.job.get('dependencies', {}).items()}
+            captured[key] = (copy.deepcopy(lowering.job), output, dict(lowering.members), defaults, dependencies)
         return output
 
     emitter.Lowering.emit = capture
@@ -78,7 +124,7 @@ def verify_construction(repo, root, runtime, run):
         annotations = ['int', 'str', 'bool', 'float', 'bytes', 'None', 'Any',
                        'int | None', 'list[int]', 'set[str]', 'dict[int, str]',
                        'tuple[int, Any | None]', 'tuple[()]', 'Literal[1, 2]',
-                       'int | str', 'list[int | str]', 'Token', 'list[Token | str]']
+                       'int | str', 'list[int | str]']
         for policy in ('int', 'BigInt'):
             for annotation in annotations:
                 for parameters in (f'value: {annotation}', f'value: {annotation}, /',
@@ -92,18 +138,86 @@ def verify_construction(repo, root, runtime, run):
                     emitter.Lowering(job).emit()
         identifiers = load(root / 'identifier_probe.py', 'identifier_cases')
         count = identifiers.generate_identifiers(emitter, runtime)
+        # Every dotted position crosses runtime validation and public filtering.
+        for inline in (True, False):
+            for form in ('functions', 'class'):
+                for name in ('tools', '_tools', 'tools._nested', '_tools._nested._leaf',
+                             'tools.nested.leaf'):
+                    emitter.Lowering(dict(name=name, library='probe.dart', source_path='names.pyi',
+                        source='def _hidden(x: int) -> int: ...\ndef visible() -> str: ...',
+                        inline=inline, form=form, aliases={'_hidden': 'hidden'})).emit()
+                for segment in sorted(emitter.SANDBOX_MODULE_NAMES | {'def', 'bad-name', ''}):
+                    for name in (segment, f'{segment}.branch.leaf',
+                                 f'tools.{segment}.leaf', f'tools.branch.{segment}'):
+                        job = dict(name=name, library='probe.dart', source_path='names.pyi',
+                                   source='def f() -> int: ...', inline=inline, form=form)
+                        if segment in emitter.SANDBOX_MODULE_NAMES and inline:
+                            emitter.Lowering(job).emit()
+                        else:
+                            try:
+                                emitter.Lowering(job).emit()
+                            except ValueError as error:
+                                assert 'invalid module name' in str(error), str(error)
+                            else:
+                                raise AssertionError(f'Accepted invalid module: {name}')
+                if not inline:
+                    for name in ('tools.__all__', 'tools.__all__.leaf', 'tools.branch.__all__'):
+                        try:
+                            emitter.Lowering(dict(name=name, library='probe.dart', source_path='names.pyi',
+                                source='', inline=False, form=form)).emit()
+                        except ValueError as error:
+                            assert '__all__ is reserved' in str(error), str(error)
+                        else:
+                            raise AssertionError(f'Accepted reserved module: {name}')
     finally:
         emitter.Lowering.emit = original
 
     with tempfile.TemporaryDirectory(prefix='construction-', dir=root / '.dart_tool') as temporary:
         directory = Path(temporary)
-        imports, calls = [], []
-        for index, (job, output, members, defaults) in enumerate(captured.values()):
+        imports, calls, scripts, stub_cases = [], [], [], []
+        for index, (job, output, members, defaults, dependencies) in enumerate(captured.values()):
+            for dependency, source in dependencies.items():
+                path = directory / f'dependency_{index}_{dependency}.pyi'
+                path.write_text(source)
+                job['dependencies'][dependency] = str(path)
+            lowering = emitter.Lowering(job)
+            lowering.emit()
+            functions = lowering.scalar_functions()
+            artifacts = emitter.presentations(lowering)
+            stub_cases.extend(artifacts[suffix] for suffix in ('raw.pyi', 'narrowed.pyi', 'bare.pyi'))
             factory = re.search(r'^(HostBindings|ExternalModule) (_\$\w+)\(', output, re.M)
             assert factory, job
             return_type, factory_name = factory.groups()
             callbacks = re.findall(r'^  required .* Function\(HostCall call, .* args\) ([\w$]+),', output, re.M)
-            arguments = [f'{name}: (_, _) => throw StateError("unused callback")' for name in callbacks]
+            assert len(callbacks) == len(functions), job
+            arguments = []
+            for name, fn in zip(callbacks, functions):
+                lowering.context = fn.name + '.return'
+                arguments.append(f'{name}: (_, _) => {example(lowering, fn.returns)}')
+            nominal_values = {name: expected_result(lowering, ast.Name(id=name))
+                              for name in lowering.codecs}
+            probes = emitter.agreement_probes(job, nominal_values)['probes']
+            by_name = {row['declaration']: row for row in probes if row['case'] == 'declared-call'}
+            assert set(by_name) == {fn.name for fn in functions}, job
+            script = ['from typing import get_type_hints']
+            if not job['inline']:
+                script.append('import ' + job['name'])
+            for fn in functions:
+                hints = {arg.arg: declared_hint(lowering, arg.annotation)
+                         for arg, _, _ in lowering.scalar_parameters(fn)}
+                hints['return'] = declared_hint(lowering, fn.returns)
+                expected_hints = '{' + ', '.join(
+                    repr(key) + ': ' + ('type(None)' if value is type(None) else
+                                       value.__name__ if value in (int, float, bool, str, bytes) else repr(str(value)))
+                    for key, value in hints.items()) + '}'
+                target = fn.name if job['inline'] else job['name'] + '.' + fn.name
+                script.append(f'assert get_type_hints({target}) == {expected_hints}, {target!r}')
+                call = by_name[fn.name]['call']
+                if not job['inline']:
+                    call = job['name'] + '.' + call
+                script.append(f'assert {call} == {expected_result(lowering, fn.returns)}, {fn.name!r}')
+            script.append('42')
+            scripts.append(emitter.quote('\n'.join(script)))
             types = sorted({policy['type'] for policy in job.get('codecs', {}).values()})
             declarations = ''.join(f'final class {typ} {{ const {typ}(); }}\n' for typ in types)
             supplement = re.search(r'required (_\$\w+Supplement) supplement,', output)
@@ -153,22 +267,38 @@ Iterable<String> moduleNames(ExternalModule module) sync* {
         main = directory / 'main.dart'
         main.write_text("import 'dart:io';\nimport 'package:dart_monty/dart_monty.dart';\n" +
                         '\n'.join(imports) + '\nFuture<void> main() async {\n' +
-                        'final cases = <HostBindings Function()>[' + ','.join(calls) + '];\n' + '''
+                        'final cases = <HostBindings Function()>[' + ','.join(calls) + '];\n' +
+                        'final scripts = <String>[' + ','.join(scripts) + '];\n' +
+                        'final stubs = <String>[' + ','.join(emitter.quote(stub) for stub in stub_cases) + '];\n' + '''
 await Monty.withPool((pool) async {
+  final scannerBindings = HostBindings(modules: [ExternalModule.declared('_scanner')]);
+  for (var index = 0; index < stubs.length; index++) {
+    try {
+      await pool.withSession((session) async {
+        await session.feedRun('42');
+      }, hostBindings: scannerBindings, typeCheckStubs: stubs[index]);
+    } catch (error, stack) {
+      stderr.writeln('Stub case $index failed: $error');
+      stderr.writeln(stubs[index]);
+      Error.throwWithStackTrace(error, stack);
+    }
+  }
+  print('PASS: ${stubs.length} generated raw, narrowed and bare stubs pass runtime scanning');
   for (var index = 0; index < cases.length; index++) {
     try {
       final bindings = cases[index]();
       await pool.withSession((session) async {
-        final value = await session.feedRun('42');
+        final value = await session.feedRun(scripts[index]);
         if (value != const MontyInt(42)) throw StateError('$value');
       }, hostBindings: bindings);
     } catch (error, stack) {
       stderr.writeln('Construction case $index failed: $error');
+      stderr.writeln(scripts[index]);
       Error.throwWithStackTrace(error, stack);
     }
   }
 }, maxProcesses: 1, workerLocation: Platform.environment['DART_MONTY_WORKER']);
-print('PASS: ${cases.length} generated cases construct and bind in real sessions');
+print('PASS: ${cases.length} generated cases construct, bind, call and check declared hints for every function');
 }
 ''')
         (directory / 'cases.json').write_text(json.dumps([case[0] for case in captured.values()], indent=2))

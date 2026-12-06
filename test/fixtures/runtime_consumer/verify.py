@@ -1,4 +1,5 @@
 """Generate public bindings and invoke them in real runtime sessions."""
+import ast
 import json
 import os
 import shutil
@@ -47,6 +48,10 @@ try:
     names = {declaration['name'] for path in (ROOT / 'hostgen').rglob('*.declarations.json')
              for declaration in json.loads(path.read_text())['declarations']}
     assert sorted(names) == manifest['declaredNames'], 'manifest membership differs from declarations'
+    raw_names = {node.name for path in (ROOT / 'hostgen').rglob('*.raw.pyi')
+                 for node in ast.parse(path.read_text()).body if isinstance(node, ast.FunctionDef)}
+    assert raw_names == names, 'raw stubs differ from declarations'
+    assert '_hidden' in names, 'private module function missing from manifest'
     run('dart', '--suppress-analytics', 'analyze', '--fatal-infos')
     run('dart', '--suppress-analytics', 'compile', 'kernel', 'bin/probe.dart', '-o', '.dart_tool/probe.dill')
     run('dart', '.dart_tool/probe.dill')
