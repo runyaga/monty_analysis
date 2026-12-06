@@ -809,3 +809,26 @@ Acceptance output tails, all exit 0:
 One native checker test skips because its generated native asset is absent.
 An overlapping consumer run collided with shared temporary files. Both sequential reruns pass.
 The diff contains only emit.py, test_emit.py and this appended LOG.md entry.
+
+## 2026-12-05 A1 group 4 structural supplement detection
+
+Descriptor metadata carries supplement use through unions, nullable types, containers, tuples and literals.
+Const eligibility comes from descriptor metadata.
+Default recipe detection uses Python values and Dart representations.
+Supplement members carry explicit recipe registration.
+These replace parameter and return substring checks, default marker prefix checks, and supplement member type prefix checks.
+
+The runtime consumer compiles Literal['supplement.x'] parameters in unions and nested containers.
+Its probes cover literal defaults, return descriptors and both function and class forms.
+Unit regressions cover parameter and return supplement detection separately.
+Existing goldens match without changes.
+
+The runtime consumer targets dart_monty2 main at f80d1c8d8, including H5 (#991).
+Acceptance output tails, all exit 0:
+
+- `python3 -m unittest discover -s test -p 'test*.py'`: `Ran 83 tests in 24.895s`, `OK`.
+- `python3 test/fixtures/runtime_consumer/verify.py`: `PASS: analyzer rejects generated sync callback returning Future<HostOptional<int>> (class)`.
+- `dart --suppress-analytics analyze --fatal-infos`: `Analyzing monty_analysis-a1g4...`, `No issues found!`.
+- `dart --suppress-analytics test`: `00:15 +12 ~1: All tests passed!`.
+
+One native checker test skips because its generated native asset is absent.

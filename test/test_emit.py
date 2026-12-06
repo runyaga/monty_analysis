@@ -587,6 +587,17 @@ class RecursiveDeclarationTest(unittest.TestCase):
                     ValueError, r'sample.pyi:1:.*bare tuple.*tuple\[\(\)\].*tuple\[int, str\]'):
                 generate(f'def f() -> {annotation}: ...')
 
+    def test_literal_text_does_not_require_supplement(self):
+        for annotation in ("Literal['supplement.x', '(']", "Literal['supplement.x'] | int",
+                           "list[Literal['supplement.x']]", "tuple[Literal['supplement.x']]",
+                           "dict[str, Literal['supplement.x']]", "Optional[Literal['supplement.x']]"):
+            for source in (f'def value(x: {annotation}) -> None: ...',
+                           f'def value() -> {annotation}: ...'):
+                with self.subTest(source=source):
+                    output = generate('from typing import Literal, Optional\n' + source)
+                    self.assertNotIn('Supplement', output)
+                    self.assertIn('final _$SampleValueSignature =', output)
+
     def test_union_runtime_descriptors(self):
         for annotation in ('int | str', 'Union[int, str]', 'typing.Union[int, str]',
                            'U[int, str]', 'Union[int, Union[str, bytes]]',

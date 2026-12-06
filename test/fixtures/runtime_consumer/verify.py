@@ -45,6 +45,27 @@ try:
     spec = importlib.util.spec_from_file_location('hostgen_emit', ROOT.parents[2] / 'lib/src/hostgen/emit.py')
     emitter = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(emitter)
+    literal_probe = ROOT / 'bin/literal_probe.dart'
+    try:
+        for inline, form in ((True, 'functions'), (False, 'class')):
+            source = """from typing import Literal, Optional
+def literal(value: Literal['supplement.x', '('] = 'supplement.x') -> Literal['supplement.x', '(']: ...
+def union(value: Literal['supplement.x'] | int) -> Literal['supplement.x'] | int: ...
+def nested(value: list[dict[str, tuple[Literal['supplement.x']]]]) -> Optional[Literal['supplement.x']]: ...
+"""
+            job = dict(name='literal_probe', library='literal_probe.dart',
+                       source=source, source_path='literal_probe.pyi', inline=inline,
+                       form=form, integers='int')
+            generated = emitter.Lowering(job).emit()
+            factory = '_$literal_probeFunctions' if inline else '_$literal_probeModule'
+            literal_probe.write_text("import 'package:dart_monty/dart_monty.dart';\n" + generated +
+                f"\nvoid main() {{ {factory}($literal: (args) => args.value, " +
+                "$union: (args) => args.value, $nested: (args) => null); }\n")
+            run('dart', 'compile', 'kernel', str(literal_probe), '-o', '.dart_tool/literal_probe.dill')
+            run('dart', '.dart_tool/literal_probe.dill')
+            print(f'PASS: Literal supplement text compiles ({form})')
+    finally:
+        literal_probe.unlink(missing_ok=True)
     for annotation, default, message in (
             ('list[int]', '[9007199254740993]', 'portable range'),
             ('list[dict[str, tuple[int]]]', '[{"a": (-9007199254740993,)}]', 'portable range'),

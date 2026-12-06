@@ -10,6 +10,14 @@ import subprocess
 import sys
 import textwrap
 import copy
+from typing import NamedTuple
+
+
+class Descriptor(NamedTuple):
+    typ: str
+    expression: str
+    uses_supplement: bool = False
+    is_const: bool = False
 
 
 def camel(name):
@@ -89,6 +97,7 @@ class Lowering:
                     self.error(node, f'invalid parameter name: {node.arg}. Use a Python identifier that is not a Python keyword')
         self.identifier_scopes = {}
         self.members = {}
+        self.recipe_members = {}
         self.member_origins = {}
         self.union_types = {}
         self.imports = {}
@@ -144,7 +153,7 @@ class Lowering:
         code = 'MONTY_SIGNATURE_OVERRIDE' if 'signature override' in message else 'MONTY_UNSUPPORTED_SOURCE'
         raise ValueError(f'{location["path"]}:{location["line"]}:{location["column"]}: {code} {message}')
 
-    def member(self, name, typ, origin=None):
+    def member(self, name, typ, origin=None, *, recipe=False):
         if name in self.member_origins and self.member_origins[name] != origin:
             self.error(self.tree, f'supplement member collision: {name}; choose distinct aliases or policy members')
         self.member_origins[name] = origin
@@ -152,6 +161,8 @@ class Lowering:
         if name in self.members and self.members[name] != typ:
             self.error(self.tree, 'supplement member collision: ' + name + '; choose distinct policy members')
         self.members[name] = typ
+        if recipe:
+            self.recipe_members[name] = typ
         return 'supplement.' + name
 
     def identifier(self, raw, node, *, scope=None, stem=False, exact=False, reserved=(), generated=False, unique=False, dollar=False):
@@ -351,56 +362,70 @@ class Lowering:
             if not children:
                 self.error(annotation, 'union must be nonempty. Declare at least one arm')
             # Explicit arm types prevent covariant inference from widening descriptors to Object?.
-            elements = ', '.join(self.descriptor(child, exact=True)[1] for child in children)
-            return 'HostUnion', f'HostTypes.union([{elements}])'
+            arms = [self.descriptor(child, exact=True) for child in children]
+            elements = ', '.join(arm.expression for arm in arms)
+            return Descriptor('HostUnion', f'HostTypes.union([{elements}])',
+                              uses_supplement=any(arm.uses_supplement for arm in arms))
         text = ast.unparse(annotation)
         if text in self.codecs:
             policy = self.codecs[text]
             typ = policy['type']
-            codec = self.member(policy['member'], f'HostCodec<{typ}, MontyValue>', ('codec', text))
+            codec = self.member(policy['member'], f'HostCodec<{typ}, MontyValue>', ('codec', text), recipe=True)
             name = self.nominal_name(annotation)
-            return typ, (f'HostTypes.nominal<{typ}, MontyValue>({quote(name)}, payload: HostTypes.any, '
-                         f'codec: {codec}, codecId: {quote(name)}, codecVersion: 1)')
+            return Descriptor(typ, (f'HostTypes.nominal<{typ}, MontyValue>({quote(name)}, payload: HostTypes.any, '
+                                    f'codec: {codec}, codecId: {quote(name)}, codecVersion: 1)'),
+                              uses_supplement=True)
         if shape == 'nullable':
             while self.type_parts(children[0])[0] == 'nullable':
                 children = self.type_parts(children[0])[1]
-            typ, child = self.descriptor(children[0])
+            child = self.descriptor(children[0])
+            typ = child.typ
             generic = f'<{typ}>' if exact else ''
-            return typ if typ.endswith('?') else typ + '?', f'HostTypes.nullable{generic}({child})'
+            return Descriptor(typ if typ.endswith('?') else typ + '?',
+                              f'HostTypes.nullable{generic}({child.expression})', child.uses_supplement)
         if shape in ('list', 'set', 'HostOptional'):
-            typ, child = self.descriptor(children[0])
+            child = self.descriptor(children[0])
+            typ = child.typ
             dart = {'list': 'List', 'set': 'Set', 'HostOptional': 'HostOptional'}[shape]
             operation = 'omittable' if shape == 'HostOptional' else shape
             generic = f'<{typ}>' if exact else ''
-            return f'{dart}<{typ}>', f'HostTypes.{operation}{generic}({child})'
+            return Descriptor(f'{dart}<{typ}>', f'HostTypes.{operation}{generic}({child.expression})',
+                              child.uses_supplement)
         if shape == 'dict':
-            key, key_descriptor = self.descriptor(children[0])
-            value, value_descriptor = self.descriptor(children[1])
+            key_descriptor = self.descriptor(children[0])
+            value_descriptor = self.descriptor(children[1])
+            key, value = key_descriptor.typ, value_descriptor.typ
             generic = f'<{key}, {value}>' if exact else ''
-            return f'Map<{key}, {value}>', f'HostTypes.map{generic}({key_descriptor}, {value_descriptor})'
+            return Descriptor(f'Map<{key}, {value}>',
+                              f'HostTypes.map{generic}({key_descriptor.expression}, {value_descriptor.expression})',
+                              key_descriptor.uses_supplement or value_descriptor.uses_supplement)
         if shape == 'tuple':
-            elements = ', '.join(self.descriptor(child, exact=True)[1] for child in children)
-            return 'List<Object?>', f'HostTypes.tuple([{elements}])'
+            parts = [self.descriptor(child, exact=True) for child in children]
+            elements = ', '.join(part.expression for part in parts)
+            return Descriptor('List<Object?>', f'HostTypes.tuple([{elements}])',
+                              uses_supplement=any(part.uses_supplement for part in parts))
         if shape == 'Literal':
             values = [ast.literal_eval(child) for child in children]
             base = {str: 'str', int: 'int', bool: 'bool', float: 'float', bytes: 'bytes', type(None): 'None'}[type(values[0])]
-            typ, child = self.descriptor(ast.copy_location(ast.Name(id=base), annotation))
+            child = self.descriptor(ast.copy_location(ast.Name(id=base), annotation))
+            typ = child.typ
             expressions = [self.scalar_default(node, typ).split('.value(', 1)[1][:-1] for node in children]
             generic = f'<{typ}>' if exact else ''
-            return typ, f'HostTypes.literal{generic}({child}, [' + ', '.join(expressions) + '])'
+            return Descriptor(typ, f'HostTypes.literal{generic}({child.expression}, [' + ', '.join(expressions) + '])',
+                              child.uses_supplement)
         text = ast.unparse(annotation)
         if text == 'object':
             self.error(annotation, 'object has no runtime descriptor; use typing.Any for tagged MontyValue')
         if text == 'int':
             typ = self.integer_policies.get(self.context, self.ints)
-            return typ, 'HostTypes.intValue' if typ == 'int' else 'HostTypes.bigInt'
+            return Descriptor(typ, 'HostTypes.intValue' if typ == 'int' else 'HostTypes.bigInt', is_const=True)
         return {
-            'str': ('String', 'HostTypes.string'),
-            'bool': ('bool', 'HostTypes.boolean'),
-            'float': ('double', 'HostTypes.floatValue'),
-            'bytes': ('Uint8List', 'HostTypes.bytes'),
-            'None': ('()', 'HostTypes.none'),
-            'Any': ('MontyValue', 'HostTypes.any'),
+            'str': Descriptor('String', 'HostTypes.string', is_const=True),
+            'bool': Descriptor('bool', 'HostTypes.boolean', is_const=True),
+            'float': Descriptor('double', 'HostTypes.floatValue', is_const=True),
+            'bytes': Descriptor('Uint8List', 'HostTypes.bytes', is_const=True),
+            'None': Descriptor('()', 'HostTypes.none', is_const=True),
+            'Any': Descriptor('MontyValue', 'HostTypes.any', is_const=True),
         }.get(text)
 
     def nominal_name(self, annotation):
@@ -596,7 +621,7 @@ class Lowering:
         if type(value) not in compatible_types.get(shape, ()):
             self.error(node, f'default does not match {typ}; use a compatible literal or change the parameter annotation')
         if shape == 'int':
-            self.validate_numeric_default(node, value, self.descriptor(annotation)[0])
+            self.validate_numeric_default(node, value, self.descriptor(annotation).typ)
         elif shape == 'float':
             self.validate_numeric_default(node, value, 'double')
         if shape in ('list', 'set'):
@@ -626,7 +651,7 @@ class Lowering:
         ordered = sorted(enumerate(children), key=lambda item: not exact_kind(item[1]))
         for index, child in ordered:
             try:
-                self.validate_default(node, value, child, self.descriptor(child)[0])
+                self.validate_default(node, value, child, self.descriptor(child).typ)
             except ValueError:
                 continue
             return index, child
@@ -641,6 +666,13 @@ class Lowering:
                 float(value)
             except OverflowError:
                 self.error(node, 'float default must be finite')
+
+    def default_uses_supplement(self, value, typ):
+        """Identify recipe defaults from Python values and their Dart representation."""
+        def needs_recipe(item):
+            return item is Ellipsis or isinstance(item, (list, dict, set)) or (
+                isinstance(item, tuple) and any(needs_recipe(child) for child in item))
+        return needs_recipe(value) or isinstance(value, tuple) and typ != 'MontyValue'
 
     def scalar_default(self, node, typ, annotation=None):
         """Keep recipe identity in typed supplements and literals in declaration data."""
@@ -663,18 +695,15 @@ class Lowering:
         if typ.endswith('?') and value is not Ellipsis and not isinstance(value, (list, dict, set, tuple)):
             inner = self.scalar_default(node, typ[:-1], self.type_parts(annotation)[1][0])
             return f'HostDefault<{typ}>.value(' + inner.split('.value(', 1)[1]
-        def needs_recipe(item):
-            return item is Ellipsis or isinstance(item, (list, dict, set)) or (
-                isinstance(item, tuple) and any(needs_recipe(child) for child in item))
-        if needs_recipe(value) or isinstance(value, tuple) and typ != 'MontyValue':
+        if self.default_uses_supplement(value, typ):
             owner, parameter = self.context.split('.')
             owner = self.identifier(owner, node, stem=True)
             parameter = self.identifier(parameter, node, stem=True)
             name = camel(owner + '_' + parameter) + 'Default'
-            return self.member(name, f'HostDefault<{typ}>', ('default', self.context))
+            return self.member(name, f'HostDefault<{typ}>', ('default', self.context), recipe=True)
         if typ == 'HostUnion':
             index, child = self.union_default_arm(node, value, self.type_parts(annotation)[1])
-            inner = self.scalar_default(node, self.descriptor(child)[0], child)
+            inner = self.scalar_default(node, self.descriptor(child).typ, child)
             expression = inner.split('.value(', 1)[1][:-1]
             return f'HostDefault<HostUnion>.value(HostUnion({index}, {expression}))'
         expression = None
@@ -813,7 +842,8 @@ class Lowering:
                       f'  const {args_class}(' + ', '.join('this.' + f for f in fields) + ');']
             for (arg, default, kind), field in zip(params, fields):
                 self.context = fn.name + '.' + arg.arg
-                typ, descriptor = self.descriptor(arg.annotation)
+                parameter = self.descriptor(arg.annotation)
+                typ, descriptor = parameter.typ, parameter.expression
                 if kind in ('positionalOnly', 'positionalOrKeyword'):
                     optional = default is not None or self.type_parts(arg.annotation)[0] == 'HostOptional'
                     if positional_optional and not optional:
@@ -824,9 +854,10 @@ class Lowering:
                 types.append(field_type)
                 lines.append(f'  final {field_type} {field};')
                 marker = self.scalar_default(default, typ, arg.annotation) if default is not None else None
-                has_recipe |= 'supplement.' in descriptor or marker is not None and marker.startswith('supplement.')
+                has_recipe |= parameter.uses_supplement or (default is not None and
+                    self.default_uses_supplement(ast.literal_eval(default), typ))
                 suffix = f', defaultValue: {marker}' if marker else ''
-                const = '' if marker or '(' in descriptor else 'const '
+                const = 'const ' if marker is None and parameter.is_const else ''
                 descriptors.append(f'{const}HostParameter<{typ}>.{kind}({quote(arg.arg)}, {descriptor}{suffix})')
                 if kind in ('varArgs', 'varKeywords'):
                     builders.append(f'{kind}({quote(arg.arg)}, {descriptor})')
@@ -835,8 +866,9 @@ class Lowering:
                     builders.append(f'{operation}({descriptors[-1]})')
             lines.append('}')
             self.context = fn.name + '.return'
-            result, descriptor = self.descriptor(fn.returns)
-            has_recipe |= 'supplement.' in descriptor
+            returned = self.descriptor(fn.returns)
+            result, descriptor = returned.typ, returned.expression
+            has_recipe |= returned.uses_supplement
             is_async = isinstance(fn, ast.AsyncFunctionDef)
             callback_result = f'Future<{result}>' if is_async else result
             docs = ast.get_docstring(fn)
@@ -868,7 +900,7 @@ class Lowering:
                                 signature=signature, product=product, result=result,
                                 unpack=', '.join(values), shape=shape, parameters=descriptors,
                                 has_recipe=has_recipe, is_async=is_async, docs=quote(docs) if docs else 'null'))
-        recipe_members = {name: typ for name, typ in self.members.items() if typ.startswith(('HostDefault<', 'HostCodec<'))}
+        recipe_members = self.recipe_members
         if recipe_members:
             supplement = '_$' + mod + 'Supplement'
             lines += [f'final class {supplement} {{',
