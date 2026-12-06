@@ -231,7 +231,7 @@ void main() {
   test('hand-written code needs no manifest or configuration', () async {
     await fixture.assertNoDiagnostics(_registration);
   });
-  test('generated name detects raw registration mismatch', () async {
+  test('package names do not establish a raw binding scope', () async {
     fixture.prepare(false);
     fixture.newFile(
       '${fixture.testPackageRootPath}/lib/test.dart',
@@ -248,13 +248,7 @@ void main() {
     ) as Map<String, dynamic>;
     manifest['inputs'] = inventory.hashes(inventory.inputs);
     fixture.newFile(path, jsonEncode(manifest));
-    await fixture.assertDiagnostics(_registration, [
-      fixture.lint(
-        _registration.indexOf("'value'"),
-        "'value'".length,
-        name: 'monty_raw_registration',
-      ),
-    ]);
+    await fixture.assertNoDiagnostics(_registration);
   });
   test('malformed manifest does not crash raw registration checks', () async {
     fixture.newFile(
