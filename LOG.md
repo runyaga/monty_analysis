@@ -988,3 +988,29 @@ The native checker Dart test skips because its asset is absent.
 The clean-copy Python runtime-consumer test skips because its external runtime checkout is absent.
 The worktree Python suite reports one runtime-consumer failure from the local `dart_monty2` checkout: `InvalidHostDeclaration(unions.Token)`.
 The hosted plugin dry run requires monty_analysis on pub.dev.
+
+## 2026-12-06: Archive directive validation
+
+The archive checker accepts SDK URIs, archived package files, declared hosted dependencies, and relative archive files.
+Every other URI scheme fails. Relative paths stay inside their package archive.
+Import, export, part, and part-of URIs require validation, including every conditional alternative.
+Library declarations and named part-of declarations require no URI check. Unrecognized directives fail.
+Regressions cover file URIs, missing part-of targets, missing conditional alternatives, undeclared dependencies, and valid directive forms.
+
+Acceptance commands run from a copy without Git metadata, dependency caches, or build outputs.
+The plugin uses its local dependency override for analysis and tests.
+Hosted dry runs use staged package files without that override.
+Commands use `dart --suppress-analytics`.
+Output tails:
+
+- Root `dart analyze --fatal-infos`: exit 0, `No issues found!`.
+- Plugin `dart analyze --fatal-infos`: exit 0, `No issues found!`.
+- Root `dart test --reporter expanded`: exit 0, `00:21 +29 ~1: All tests passed!`.
+- Plugin `dart test --reporter expanded`: exit 0, `00:00 +38: All tests passed!`.
+- `dart run tool/check_packages.dart`: exit 69, `BLOCKED_ON_PUBLISH: publish monty_analysis before the plugin.`
+- Both archive scans pass. Both worktree dry runs and the root hosted dry run report zero warnings.
+- `python3 -m unittest discover -s test -p 'test*.py'`: exit 0, `Ran 84 tests`, `OK (skipped=1)`.
+
+The native checker Dart test skips because its asset is absent.
+The Python runtime-consumer test skips because its external runtime checkout is absent.
+The hosted plugin dry run requires monty_analysis on pub.dev.

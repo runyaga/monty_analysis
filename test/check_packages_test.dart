@@ -27,6 +27,97 @@ void main() {
       throwsStateError,
     );
   });
+  test('directives reject unsupported schemes and unresolved references', () {
+    for (final uri in [
+      'file:///tmp/omitted.dart',
+      'https://example.com/omitted.dart',
+      'data:text/plain,omitted',
+      'custom:omitted.dart',
+      'archive:/monty_analysis/lib/src/hostgen/hostgen.dart',
+      'package:undeclared/omitted.dart',
+      'package:monty_analysis/missing.dart',
+      'package:monty_analysis_plugin/missing.dart',
+      'package:hosted/../omitted.dart',
+      '//example.com/omitted.dart',
+      '/tmp/omitted.dart',
+      '../../monty_analysis_plugin/lib/main.dart',
+      'src/hostgen/hostgen.dart?unchecked',
+      'src/hostgen/hostgen.dart#unchecked',
+    ]) {
+      for (final source in [
+        "import '$uri';",
+        "export '$uri';",
+        "part '$uri';",
+        "part of '$uri';",
+        "import 'dart:io' if (dart.library.io) '$uri';",
+        "export 'dart:io' if (dart.library.io) '$uri';",
+      ]) {
+        expect(
+          () => checkArchiveReferences(
+            tool,
+            {'lib/main.dart': source},
+            archives,
+            hostedDependencies: {'hosted'},
+          ),
+          throwsStateError,
+          reason: source,
+        );
+      }
+    }
+  });
+
+  test('every directive URI and conditional alternative requires a file', () {
+    for (final source in [
+      "import 'missing.dart';",
+      "export 'missing.dart';",
+      "part 'missing.dart';",
+      "part of 'missing.dart';",
+      "import 'dart:io' if (dart.library.io) 'missing.dart';",
+      "export 'dart:io' if (dart.library.io) 'missing.dart';",
+      "import 'dart:io' if (dart.library.io) 'src/hostgen/hostgen.dart' if (dart.library.html) 'missing.dart';",
+      "export 'dart:io' if (dart.library.io) 'missing.dart' if (dart.library.html) 'src/hostgen/hostgen.dart';",
+      r"part of '${name}.dart';",
+    ]) {
+      expect(
+        () => checkArchiveReferences(tool, {'lib/main.dart': source}, archives),
+        throwsStateError,
+        reason: source,
+      );
+    }
+  });
+
+  test(
+    'recognized directives accept SDK, archive, and hosted dependency URIs',
+    () {
+      for (final source in [
+        'library;',
+        'library named;',
+        'part of named;',
+        "part of 'src/hostgen/hostgen.dart';",
+        "part 'src/hostgen/hostgen.dart';",
+        "import 'dart:io';",
+        "import 'package:hosted/main.dart';",
+        "import 'package:monty_analysis/src/hostgen/hostgen.dart';",
+        "export 'package:monty_analysis_plugin/main.dart';",
+        "import 'src/hostgen/hostgen.dart' if (dart.library.io) 'dart:io' if (dart.library.html) 'package:hosted/main.dart';",
+        "export 'dart:io' if (dart.library.io) 'src/hostgen/hostgen.dart';",
+      ]) {
+        checkArchiveReferences(
+          tool,
+          {'lib/main.dart': source},
+          archives,
+          hostedDependencies: {'hosted'},
+        );
+      }
+      expect(
+        () => checkArchiveReferences(tool, {
+          'lib/main.dart': "import 'package:hosted/main.dart';",
+        }, archives),
+        throwsStateError,
+      );
+    },
+  );
+
   test('directives validate complete strings and reject interpolation', () {
     for (final source in [
       "import 'miss' 'ing.dart';",

@@ -45,10 +45,16 @@ PublishStatus publishStatus(String name, int code, String output) {
 
 // Published sources name package assets through literal helper calls.
 class _ArchiveReferences extends RecursiveAstVisitor<void> {
-  _ArchiveReferences(this.source, this.archives, this.content);
+  _ArchiveReferences(
+    this.source,
+    this.archives,
+    this.content,
+    this.hostedDependencies,
+  );
   final Uri source;
   final Map<String, Set<String>> archives;
   final String content;
+  final Set<String> hostedDependencies;
 
   bool get helper =>
       source.path == '/monty_analysis/lib/src/package_asset.dart';
@@ -93,9 +99,9 @@ class _ArchiveReferences extends RecursiveAstVisitor<void> {
   }
 
   void requirePath(AstNode node, Uri uri) {
-    if (uri.scheme != 'archive') return;
+    if (uri.scheme != 'archive') reject(node, 'unsupported archive URI $uri');
     final segments = uri.pathSegments;
-    final paths = archives[segments.first];
+    final paths = archives[segments.firstOrNull];
     final path = segments.skip(1).join('/').replaceFirst(RegExp(r'/$'), '');
     final children = paths?.any((entry) => entry.startsWith('$path/')) ?? false;
     final exists =
@@ -113,6 +119,39 @@ class _ArchiveReferences extends RecursiveAstVisitor<void> {
     if (value == null) reject(literal, 'directive requires a string literal');
     final uri = Uri.tryParse(value);
     if (uri == null) reject(literal, 'invalid directive URI');
+    if (uri.hasAuthority ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        value.contains(r'\')) {
+      reject(literal, 'unsupported directive URI');
+    }
+    switch (uri.scheme) {
+      case 'dart':
+        return;
+      case 'package':
+        final package = uri.pathSegments.firstOrNull;
+        if (package == null ||
+            uri.pathSegments.length < 2 ||
+            uri.pathSegments.any(
+              (segment) => segment == '.' || segment == '..' || segment.isEmpty,
+            )) {
+          reject(literal, 'invalid package URI');
+        }
+        if (!archives.containsKey(package)) {
+          if (hostedDependencies.contains(package)) return;
+          reject(literal, 'undeclared hosted dependency $package');
+        }
+      case '':
+        if (value.isEmpty || uri.path.startsWith('/')) {
+          reject(literal, 'directive requires a relative archive URI');
+        }
+        final resolved = source.resolveUri(uri);
+        if (resolved.pathSegments.firstOrNull != source.pathSegments.first) {
+          reject(literal, 'directive leaves the package archive');
+        }
+      default:
+        reject(literal, 'unsupported directive URI scheme ${uri.scheme}');
+    }
     requirePath(literal, source.resolveUri(packaged(uri)));
   }
 
@@ -272,8 +311,9 @@ class _AssetValues extends RecursiveAstVisitor<void> {
 void checkArchiveReferences(
   String name,
   Map<String, String> sources,
-  Map<String, Set<String>> archives,
-) {
+  Map<String, Set<String>> archives, {
+  Set<String> hostedDependencies = const {},
+}) {
   for (final entry in sources.entries.where(
     (entry) => entry.key.endsWith('.dart'),
   )) {
@@ -288,13 +328,25 @@ void checkArchiveReferences(
       '$source has invalid Dart: ${parsed.errors}',
     );
     final unit = parsed.unit;
-    final visitor = _ArchiveReferences(source, archives, entry.value);
-    for (final directive in unit.directives.whereType<UriBasedDirective>()) {
-      visitor.directive(directive.uri);
-      if (directive is NamespaceDirective) {
-        for (final configuration in directive.configurations) {
+    final visitor = _ArchiveReferences(
+      source,
+      archives,
+      entry.value,
+      hostedDependencies,
+    );
+    for (final directive in unit.directives) {
+      if (directive is ImportDirective || directive is ExportDirective) {
+        final namespace = directive as NamespaceDirective;
+        visitor.directive(namespace.uri);
+        for (final configuration in namespace.configurations) {
           visitor.directive(configuration.uri);
         }
+      } else if (directive is PartDirective) {
+        visitor.directive(directive.uri);
+      } else if (directive is PartOfDirective) {
+        if (directive.uri case final uri?) visitor.directive(uri);
+      } else if (directive is! LibraryDirective) {
+        visitor.reject(directive, 'unsupported directive');
       }
     }
     unit.accept(visitor);
@@ -444,6 +496,7 @@ Future<void> main(List<String> arguments) async {
 Future<void> _checkPackages(LocalHostedRehearsal? local) async {
   final archives = <String, Set<String>>{};
   final sources = <String, Map<String, String>>{};
+  final hostedDependencies = <String, Set<String>>{};
   final environment = <String, String>{
     if (local != null) 'PUB_HOSTED_URL': local.url,
     if (local != null) 'PUB_CACHE': '${local.temporary.path}/cache',
@@ -597,13 +650,21 @@ Future<void> _checkPackages(LocalHostedRehearsal? local) async {
       require(!path.endsWith('pubspec.lock'), '$name includes a lockfile');
     }
     archives[name] = paths;
+    hostedDependencies[name] = (spec['dependencies'] as YamlMap).keys
+        .cast<String>()
+        .toSet();
     sources[name] = {
       for (final path in paths)
         if (path.endsWith('.dart') && File('$directory/$path').existsSync())
           path: File('$directory/$path').readAsStringSync(),
     };
     for (final entry in sources.entries) {
-      checkArchiveReferences(entry.key, entry.value, archives);
+      checkArchiveReferences(
+        entry.key,
+        entry.value,
+        archives,
+        hostedDependencies: hostedDependencies[entry.key]!,
+      );
     }
     stdout.writeln('$name archive checks pass (${paths.length} entries).');
 
