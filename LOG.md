@@ -668,3 +668,35 @@ Commands and output tails:
 - `git diff --check`: exit 0, no output.
 
 No staging, commit, or edit to dart_monty2 occurs in this task.
+
+## 2026-12-05 A1 group 3: recursive runtime types
+
+Recursive descriptors cover nullable values, explicit HostOptional annotations, single-base Literals, lists, sets, maps and fixed tuples.
+Optional[T] and T | None produce nullable descriptors. HostOptional[T] produces an omittable descriptor without a default.
+Ellipsis defaults retain the typed recipe supplement contract. Container defaults, including fixed tuples, use recipes.
+None defaults produce null for nullable descriptors. Non-nullable declarations reject None with an annotation suggestion.
+Mixed-base Literals and variadic tuples fail generation with the ADR constraint and supported shape suggestions.
+Constraint checks also cover jobs containing deferred unions. Routing preserves declaration state.
+Registration remains behind emit_scalar_registration. General unions and nominal codecs retain the deferred path for group 4.
+
+Decision source: dart_monty2/docs/adr/NNNN-host-callable-declarations.md@706444b0768faa00f962f30a7de39e0850bc0fb1.
+The public runtime exports every descriptor name this group needs.
+The runtime consumer covers both free functions and modules, nested types, omission, explicit null and recipe identity.
+Identifier probes compile nested descriptors across SDK, runtime and language names.
+Negative analyzer probes reject Future callbacks for every new synchronous return category in both callback forms.
+
+Handwritten diff: 470 added lines and 24 removed lines, excluding generated goldens and this entry.
+Generated goldens: 430 added lines across types.g.dart and types_module.g.dart.
+
+Acceptance command output tails:
+
+- `python3 -m unittest discover -s test -p 'test*.py'`: `Ran 60 tests in 31.261s`, `OK`.
+- `python3 test/fixtures/runtime_consumer/verify.py`: `PASS: analyzer rejects generated sync callback returning Future<HostOptional<int>> (class)`.
+- `dart --suppress-analytics analyze --fatal-infos`: `Analyzing monty_analysis-a1g3...`, `No issues found!`.
+- `dart --suppress-analytics test`: `00:17 +12 ~1: All tests passed!`.
+- `git diff --check`: exit 0, no output.
+
+Plugin dependency resolution supplies the packages required by root analysis.
+The Dart suite skips one native checker test because its generated native asset is absent.
+The consumer proves declaration construction and compilation. H5 registration, dispatch, checkout evaluation and restore need later integration proof.
+No commit, staging operation or dart_monty2 edit occurs in this task.

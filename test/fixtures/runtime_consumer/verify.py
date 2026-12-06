@@ -50,9 +50,16 @@ try:
     for form in ('functions', 'class'):
         for annotation, dart_type, value in [('int', 'int', '1'),
                 ('None', '()', '()'), ('Any', 'MontyValue', 'const MontyNone()'),
-                ('int', 'BigInt', "BigInt.one")]:
+                ('int', 'BigInt', "BigInt.one"),
+                ('Optional[list[int]]', 'List<int>?', 'null'),
+                ('list[int]', 'List<int>', '<int>[]'),
+                ('set[str]', 'Set<String>', '<String>{}'),
+                ('dict[int, str]', 'Map<int, String>', '<int, String>{}'),
+                ('tuple[int, str]', 'List<Object?>', '<Object?>[1, "a"]'),
+                ('Literal[True, False]', 'bool', 'true'),
+                ('HostOptional[int]', 'HostOptional<int>', 'const HostOptional.absent()')]:
             job = dict(name='negative', library='reject_future.dart',
-                       source=f'from typing import Any\ndef value() -> {annotation}: ...',
+                       source=f'from typing import Any, Optional, Literal\ndef value() -> {annotation}: ...',
                        source_path='negative.pyi', inline=True, form=form,
                        integers='BigInt' if dart_type == 'BigInt' else 'int')
             generated = emitter.Lowering(job).emit()
