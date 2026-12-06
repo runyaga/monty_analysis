@@ -332,3 +332,266 @@ Because monty_analysis_plugin depends on monty_analysis any which doesn't exist 
 G6 remains blocked until hosted monty_analysis resolves and both hosted dry runs exit 0.
 The root worktree warning requires a clean release checkout.
 No commit, publish, or tag command runs.
+
+## 2026-12-05 A1 first surface group
+
+The first group covers free functions and flat module declaration data with required scalar parameters.
+It covers positional-only, positional-or-keyword, keyword-only, sync and async declarations.
+Scalar descriptors retain canonical runtime representations, including Uint8List bytes and empty-record None.
+Top-level shapes need no callbacks. Typed callback holders retain Python names and docs.
+`emit_scalar_registration` owns the pending H5 registration boundary.
+
+The decision source is `dart_monty2/docs/adr/NNNN-host-callable-declarations.md@65fbfebd1623d3f570b061a1cd8396c260fc2699`.
+The public-runtime fixture uses that checkout through a dev-only path dependency.
+No runtime export is missing for this group.
+
+Later groups cover value defaults, recipe defaults, variadics, containers, unions, optionals, Literal and nominal codecs.
+Jobs with deferred surfaces, aliases or capability restrictions retain the experimental emitter path.
+The first group returns immutable declaration-holder maps until H5 supplies checked registration.
+This fixture proves declaration data and typed callback behavior. It does not prove interpreter dispatch.
+
+Commands and final results:
+
+- `dart --suppress-analytics pub get`: exit 0, `Got dependencies!`.
+- `cd plugin && dart --suppress-analytics pub get`: exit 0, `Got dependencies!`.
+- `python3 -m unittest discover -s test -p 'test_emit.py' -v`: exit 0, `Ran 16 tests`, `OK`.
+- `dart --suppress-analytics analyze --fatal-infos`: exit 0, `No issues found!`.
+- `dart --suppress-analytics test`: exit 0, `00:21 +8 ~1: All tests passed!`.
+- `cd plugin && dart --suppress-analytics test`: exit 0, `00:01 +36: All tests passed!`.
+- `dart --suppress-analytics format test/fixtures/runtime_consumer/bin/probe.dart`: exit 0, formatted the fixture.
+- `python3 test/fixtures/runtime_consumer/verify.py`: exit 0, with the following command results inside the fixture.
+  - `dart --suppress-analytics pub get`: `Got dependencies!`.
+  - `dart --suppress-analytics analyze --fatal-infos`: `No issues found!`.
+  - `dart --suppress-analytics compile kernel bin/probe.dart -o .dart_tool/probe.dill`: compilation succeeds.
+  - `dart .dart_tool/probe.dill`: `PASS: runtime shapes, callbacks, modules, and sync Future rejection`.
+  - `dart --suppress-analytics analyze --format machine bin/reject_future.dart`: expected exit 3 and exactly one error.
+    The error is `ARGUMENT_TYPE_NOT_ASSIGNABLE` for `Future<int> Function(_$SurfaceIdentityArgs)` versus its sync callback type.
+    The verifier reports `PASS: analyzer rejects generated sync callback returning Future<int>` and removes the negative source.
+- `git diff --check`: exit 0, no output.
+
+The root Dart suite skips one native checker test because its generated native asset is absent.
+Initial Dart commands hit restricted telemetry writes and missing package configuration.
+Dependency setup and `--suppress-analytics` resolve the analysis and test commands.
+The descriptor fixture uses kernel execution to avoid runtime package build hooks.
+A manual fixture descriptor needs explicit generic arguments, as the runtime validates canonical parameter representations.
+Generated parameters already carry those arguments.
+All generated kernels, package caches and lockfiles remain ignored.
+No commit or edit to dart_monty2 occurs in this task.
+
+
+## A1 group 1 review fixes (2026-12-05)
+
+The emitter constructs HostSignature and HostParameters before callbacks.
+The registration boundary receives signatures, product adapters, parameters, docs and async flags.
+Module declarations retain their name, documentation and immutable function map.
+Aliases retain Python names and use mapped Dart names on the scalar path.
+Mixed scalar and deferred jobs require separate Dart libraries.
+Invalid module names fail before output writes.
+The scalar path rejects object with guidance to use typing.Any.
+The ADR assigns HostTypes.any to Any and defines no object descriptor.
+
+Decision sources:
+
+- Factory knowledge: dart_monty2/docs/adr/NNNN-host-callable-declarations.md@46f6f5539bf715b36841fa933d4481d7ab0f8291.
+- Checkout: dart_monty2/docs/adr/NNNN-host-callable-declarations.md@308a89d716e08833a3254222aa421437e7be4880:103-111,147-165,475,681-685,728-730.
+- Public API: dart_monty2/packages/dart_monty/lib/dart_monty.dart@308a89d716e08833a3254222aa421437e7be4880:59-74.
+- Runtime builders: packages/dart_monty/lib/src/protocol/declarations/host_signature.dart:20-27 and host_parameters.dart:42-48.
+
+The ADR requires binder-produced functions for HostBindings.
+The checkout exposes builders, but lacks bindSync, bindAsync, HostCall and HostRecovery.
+The generated declaration holders remain temporary until H5 exports those contracts.
+H5 callback and registration changes belong in emit_scalar_registration.
+
+The Python unittest suite runs verify.py through a subprocess.
+Missing Dart or dart_monty2 produces an explicit skip reason.
+The fixture uses a relative dependency and accepts DART_MONTY2_PATH for another checkout.
+The verifier restores its temporary pubspec_overrides.yaml after dependency resolution.
+Eight negative checks cover int, void, MontyValue and BigInt in functions and class forms.
+
+Commands and final results:
+
+- `git -C ~/dev/monty_analysis-a1g2 show bd1190c --stat`: inspected group 2 overlap.
+- `python3 -m unittest discover -s test -p 'test*.py'`: exit 0. Tail: `Ran 22 tests in 3.879s`, `OK`.
+- `python3 test/fixtures/runtime_consumer/verify.py`: exit 0. Tail: `PASS: analyzer rejects generated sync callback returning Future<BigInt> (class)`.
+- `dart analyze --fatal-infos`: analysis reports `No issues found!`, then telemetry access fails with exit 1.
+- `dart test`: exit 1 from restricted telemetry file access.
+- `cd plugin && dart test`: exit 1 from restricted telemetry file access.
+- `dart --suppress-analytics analyze --fatal-infos`: exit 0. Tail: `No issues found!`.
+- `dart --suppress-analytics test`: exit 0. Tail: `00:16 +8 ~1: All tests passed!`.
+- `cd plugin && dart --suppress-analytics test`: exit 0. Tail: `00:01 +36: All tests passed!`.
+- `DART_MONTY2_PATH=/nonexistent python3 -m unittest discover -s test -p 'test_emit.py' -k public_runtime_consumer -v`: exit 0, `OK (skipped=1)` with the checkout requirement.
+- `/usr/bin/env PATH=/usr/bin:/bin /usr/bin/python3 test/fixtures/runtime_consumer/verify.py`: exit 0, `SKIP: runtime consumer requires dart on PATH`.
+- `dart --suppress-analytics format test/fixtures/runtime_consumer/bin/probe.dart`: exit 0.
+- `git diff --check`: exit 0, no output.
+
+The root Dart suite skips its native checker test because the generated native asset is absent.
+Group 2 needs registration-entry conflict resolution and Any annotations in its object fixtures during rebase.
+The module fixture exposes its immutable map through functions.
+This task creates no commit and edits no dart_monty2 files.
+
+## A1 group 1 Python name validation (2026-12-05)
+
+The emitter rejects Python keyword module names and sandbox module names before emission.
+Function validation rejects Python keywords after AST identifier normalization, including synchronous and asynchronous declarations.
+Errors identify the invalid name and explain how to choose a valid name.
+The existing Dart name checks remain in place.
+Regression tests cover module option locations, normalized keyword function names and sandbox module names.
+
+README.md contains no sentence with "inherited".
+Line 108 contains the Python unittest command, so README.md remains unchanged.
+
+Commands and output tails:
+
+- `python3 -m unittest discover -s test -p 'test*.py'`: exit 0.
+  Tail: `Ran 25 tests in 3.194s`, `OK`.
+- `dart --suppress-analytics analyze --fatal-infos`: exit 0.
+  Tail: `Analyzing monty_analysis-a1...`, `No issues found!`.
+- `dart --suppress-analytics test`: exit 0.
+  Tail: `00:16 +12 ~1: All tests passed!`.
+  The native checker test skips because its native asset is absent.
+- `git diff --check`: exit 0, no output.
+
+This task creates no commit and edits no dart_monty2 files.
+
+## A1 group 1 round-3 review fixes (2026-12-05)
+
+All four findings receive fixes.
+Parameter validation checks normalized AST names against Python identifier and hard keyword rules before emission.
+Regression cases cover positional, positional-only, keyword-only, variadic, defaulted, synchronous and asynchronous parameters.
+
+Scalar routing classifies annotations without descriptor validation or context changes.
+Deferred signatures accept object regardless of parameter order.
+Scalar descriptor emission rejects object at the first parameter in source order.
+Regression tests check both deferred orders, context preservation and the first scalar error location.
+
+The registration emitter owns the temporary declaration holder interface.
+A boundary regression checks that shape emission contains no holder interface when registration returns no lines.
+Both scalar goldens reflect the interface's new position.
+
+None callbacks use () and Future<()>.
+The negative analyzer checks reject Future<()> for synchronous callbacks in functions and class forms.
+A regression checks generated synchronous and asynchronous None callback signatures.
+
+Decision sources:
+
+- dart_monty2/docs/adr/NNNN-host-callable-declarations.md@706444b0768faa00f962f30a7de39e0850bc0fb1 defines None as () and Any as MontyValue.
+- dart_monty2/packages/dart_monty/docs/concepts/host-functions.md@706444b0768faa00f962f30a7de39e0850bc0fb1 requires valid Python parameter names.
+
+Commands and output tails:
+
+- `python3 -m unittest discover -s test -p 'test*.py'`: exit 0.
+  Tail: `Ran 29 tests in 3.173s`, `OK`.
+- `python3 test/fixtures/runtime_consumer/verify.py`: exit 0.
+  Tail: `PASS: analyzer rejects generated sync callback returning Future<BigInt> (class)`.
+  None checks report `Future<()>` in both forms.
+- `dart --suppress-analytics analyze --fatal-infos`: exit 0.
+  Tail: `Analyzing monty_analysis-a1...`, `No issues found!`.
+- `dart --suppress-analytics test`: exit 0.
+  Tail: `00:15 +12 ~1: All tests passed!`.
+  The native checker test skips because its native asset is absent.
+- `git diff --check`: exit 0, no output.
+
+This task creates no commit and edits no dart_monty2 files.
+
+## A1 group 1 round-4 review fixes (2026-12-05)
+
+Scalar factory callback parameters use a $ prefix to avoid shadowing imported Dart and runtime identifiers.
+Both free-function and module fixtures compile and call Map, List and HostType callbacks.
+Both scalar goldens match the generated output.
+The negative analyzer snippet starts on a new line after the generated code.
+Sandbox module names remain reserved for jobs that register a module.
+Regression tests allow every sandbox name for inline scalar and deferred jobs.
+
+Commands and output tails:
+
+- `python3 -m unittest discover -s test -p 'test*.py'`: exit 0.
+  Tail: `Ran 30 tests in 3.056s`, `OK`.
+- `python3 test/fixtures/runtime_consumer/verify.py`: exit 0.
+  Tail: `PASS: analyzer rejects generated sync callback returning Future<BigInt> (class)`.
+  Output: `PASS: Map, List, and HostType callbacks compile and run in both factories`.
+- `dart --suppress-analytics analyze --fatal-infos`: exit 0.
+  Tail: `Analyzing monty_analysis-a1...`, `No issues found!`.
+- `dart --suppress-analytics test`: exit 0.
+  Tail: `00:15 +12 ~1: All tests passed!`.
+  The native checker test skips because its native asset is absent.
+- `git diff --check`: exit 0, no output.
+
+An initial overlapping pair of consumer runs shared temporary files and caused one Python suite failure.
+The Python suite and standalone consumer pass when run sequentially.
+
+Generated scalar factory callers must use prefixed labels, such as $greet.
+This task creates no commit and edits no dart_monty2 files.
+
+## A1 group 1 identifier collision policy (2026-12-05)
+
+The identifier helper escapes Dart words, Object members, uppercase names, primitive type names, and codec type tokens with $.
+Scalar factory callback parameters always use $.
+Invalid identifiers require an explicit ASCII alias.
+Ambiguous names in one Dart scope fail with MONTY_NAME_COLLISION and an alias hint.
+Python descriptors retain source names.
+
+Identifier sites and rules:
+
+- Argument fields, Python class fields, and class-form methods use the helper's escape policy.
+- Scalar callback parameters use the helper's forced $ prefix.
+- Deferred callbacks and variadic decoder locals reject generator local collisions.
+- Class member adapters reject collisions with existing free functions before insertion.
+- Argument classes, declarations, shapes, signatures, decoders, unions, module holders, hosts, and factories use private _$ names.
+- The helper checks final top-level names within each job and across jobs sharing a library.
+- Supplement codec, integer, default, and alias members use the helper and track recipe owners.
+- Fixed named record labels carry no Python identifiers. Positional records carry no names.
+- The emitter produces no typedef declarations. The unused exception constant name generator is absent.
+
+Factory knowledge: no prior decision found for identifier collision policy.
+
+The generative test builds one .pyi from SDK types, runtime type declarations, language words, and adversarial spellings.
+The runtime source scan includes public declarations beyond the exported API.
+Each of 569 names appears in functions and class form, with inline and module factories.
+Each output passes dart analyze --fatal-infos through verify.py and the Python unittest suite.
+The scalar goldens include String, runtime_type, and to_string.
+The lane D golden regenerates without a content change.
+Deferred identifier sites have Python regression checks.
+The runtime analyzer probes cover scalar declarations.
+The operator == spelling cannot appear as a Python identifier. An alias with that spelling fails validation.
+
+Commands and output tails:
+
+- `python3 -m unittest discover -s test -p 'test*.py'`: exit 0.
+  Tail: `Ran 34 tests in 8.462s`, `OK`.
+- `python3 test/fixtures/runtime_consumer/verify.py`: exit 0.
+  Tail: `PASS: analyzer rejects generated sync callback returning Future<BigInt> (class)`.
+- `dart --suppress-analytics analyze --fatal-infos`: exit 0.
+  Tail: `Analyzing monty_analysis-a1...`, `No issues found!`.
+- `dart --suppress-analytics test`: exit 0.
+  Tail: `+12 ~1: All tests passed!`.
+  The native checker test skips because its native asset is absent.
+- `git diff --check`: exit 0, no output.
+
+No commit. No dart_monty2 edits.
+
+## A1 group 1 deferred and annotation identifiers (2026-12-05)
+
+Deferred host and class locals use the identifier helper's ASCII alias.
+Class-form methods escape override, deprecated, and pragma with $.
+Python descriptors retain their source names.
+
+The identifier probe covers 571 scalar names and concrete interface implementations with all three core annotations.
+The deferred probe covers an aliased café class in both forms and factory modes.
+The current runtime lacks deferred metadata APIs.
+The deferred probe analyzes generated class locals in isolation and omits unsupported metadata.
+
+Commands and output tails:
+
+- `python3 -m unittest discover -s test -p 'test*.py'`: exit 0.
+  Tail: `Ran 34 tests in 11.002s`, `OK`.
+- `python3 test/fixtures/runtime_consumer/verify.py`: exit 0.
+  Tail: `PASS: analyzer rejects generated sync callback returning Future<BigInt> (class)`.
+  Output includes four `PASS: aliased non-ASCII deferred class` cases.
+- `dart --suppress-analytics analyze --fatal-infos`: exit 0.
+  Tail: `Analyzing monty_analysis-a1...`, `No issues found!`.
+- `dart --suppress-analytics test`: exit 0.
+  Tail: `00:19 +12 ~1: All tests passed!`.
+  The native checker test skips because its native asset is absent.
+- `git diff --check`: exit 0, no output.
+
+No commit. No dart_monty2 edits.

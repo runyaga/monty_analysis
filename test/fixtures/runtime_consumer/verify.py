@@ -1,0 +1,75 @@
+"""Compile public-runtime consumers and reject a sync Future callback."""
+import importlib.util
+import json
+import os
+import shutil
+from pathlib import Path
+import subprocess
+
+ROOT = Path(__file__).resolve().parent
+RUNTIME = Path(os.environ.get('DART_MONTY2_PATH', ROOT.parents[3] / 'dart_monty2')).expanduser().resolve()
+if not shutil.which('dart'):
+    print('SKIP: runtime consumer requires dart on PATH')
+    raise SystemExit(0)
+if not (RUNTIME / 'packages/dart_monty/pubspec.yaml').is_file():
+    print('SKIP: runtime consumer requires dart_monty2; set DART_MONTY2_PATH to its checkout')
+    raise SystemExit(0)
+
+
+def run(*args):
+    if not args[1].endswith('.dill'):
+        args = (args[0], '--suppress-analytics', *args[1:])
+    result = subprocess.run(args, cwd=ROOT, text=True, capture_output=True)
+    print('$ ' + ' '.join(args))
+    print(result.stdout + result.stderr, end='')
+    if result.returncode:
+        raise SystemExit(result.returncode)
+
+
+override = ROOT / 'pubspec_overrides.yaml'
+original_override = override.read_bytes() if override.exists() else None
+override.write_text('dependency_overrides:\n  dart_monty:\n    path: ' +
+                    json.dumps(str(RUNTIME / 'packages/dart_monty')) + '\n')
+try:
+    run('dart', 'pub', 'get')
+finally:
+    if original_override is None:
+        override.unlink(missing_ok=True)
+    else:
+        override.write_bytes(original_override)
+run('dart', 'analyze', '--fatal-infos')
+run('dart', 'compile', 'kernel', 'bin/probe.dart', '-o', '.dart_tool/probe.dill')
+run('dart', '.dart_tool/probe.dill')
+negative = ROOT / 'bin/reject_future.dart'
+try:
+    spec = importlib.util.spec_from_file_location('hostgen_emit', ROOT.parents[2] / 'lib/src/hostgen/emit.py')
+    emitter = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(emitter)
+    from identifier_probe import verify_identifiers
+    verify_identifiers(emitter, ROOT, RUNTIME, run)
+    for form in ('functions', 'class'):
+        for annotation, dart_type, value in [('int', 'int', '1'),
+                ('None', '()', '()'), ('Any', 'MontyValue', 'const MontyNone()'),
+                ('int', 'BigInt', "BigInt.one")]:
+            job = dict(name='negative', library='reject_future.dart',
+                       source=f'from typing import Any\ndef value() -> {annotation}: ...',
+                       source_path='negative.pyi', inline=True, form=form,
+                       integers='BigInt' if dart_type == 'BigInt' else 'int')
+            generated = emitter.Lowering(job).emit()
+            if form == 'functions':
+                invocation = f'Future<{dart_type}> callback(_$NegativeValueArgs args) async {{ {"return " + value + ";" if value else ""} }}\nvoid main() {{ _$negativeFunctions($value: callback); }}'
+                code = 'ARGUMENT_TYPE_NOT_ASSIGNABLE'
+            else:
+                invocation = f'final class Bad implements _$NegativeHost {{ @override Future<{dart_type}> value(_$NegativeValueArgs args) async {{ {"return " + value + ";" if value else ""} }} }}\nvoid main() {{}}'
+                code = 'INVALID_OVERRIDE'
+            negative.write_text("import 'package:dart_monty/dart_monty.dart';\n" + generated + '\n' + invocation)
+            result = subprocess.run(['dart', '--suppress-analytics', 'analyze', '--format', 'machine', str(negative)], cwd=ROOT,
+                                    text=True, capture_output=True)
+            output = result.stdout + result.stderr
+            errors = [line for line in output.splitlines() if line.startswith('ERROR|')]
+            if result.returncode == 0 or len(errors) != 1 or code not in errors[0] or f'Future<{dart_type}>' not in errors[0]:
+                raise SystemExit('Expected a sync Future type error:\n' + output)
+            print(errors[0])
+            print(f'PASS: analyzer rejects generated sync callback returning Future<{dart_type}> ({form})')
+finally:
+    negative.unlink(missing_ok=True)

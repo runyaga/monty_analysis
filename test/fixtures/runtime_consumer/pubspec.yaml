@@ -1,0 +1,7 @@
+name: hostgen_runtime_consumer
+publish_to: none
+environment:
+  sdk: ^3.14.0
+dependencies:
+  dart_monty:
+    path: ../../../../dart_monty2/packages/dart_monty

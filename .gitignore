@@ -9,3 +9,4 @@ __pycache__/
 native/check_only/target/
 native/check_only/comparison/target/
 native/check_only/assets/
+test/fixtures/runtime_consumer/pubspec_overrides.yaml
