@@ -45,6 +45,27 @@ try:
     spec = importlib.util.spec_from_file_location('hostgen_emit', ROOT.parents[2] / 'lib/src/hostgen/emit.py')
     emitter = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(emitter)
+    literal_probe = ROOT / 'bin/literal_probe.dart'
+    try:
+        for inline, form in ((True, 'functions'), (False, 'class')):
+            source = """from typing import Literal, Optional
+def literal(value: Literal['supplement.x', '('] = 'supplement.x') -> Literal['supplement.x', '(']: ...
+def union(value: Literal['supplement.x'] | int) -> Literal['supplement.x'] | int: ...
+def nested(value: list[dict[str, tuple[Literal['supplement.x']]]]) -> Optional[Literal['supplement.x']]: ...
+"""
+            job = dict(name='literal_probe', library='literal_probe.dart',
+                       source=source, source_path='literal_probe.pyi', inline=inline,
+                       form=form, integers='int')
+            generated = emitter.Lowering(job).emit()
+            factory = '_$literal_probeFunctions' if inline else '_$literal_probeModule'
+            literal_probe.write_text("import 'package:dart_monty/dart_monty.dart';\n" + generated +
+                f"\nvoid main() {{ {factory}($literal: (args) => args.value, " +
+                "$union: (args) => args.value, $nested: (args) => null); }\n")
+            run('dart', 'compile', 'kernel', str(literal_probe), '-o', '.dart_tool/literal_probe.dill')
+            run('dart', '.dart_tool/literal_probe.dill')
+            print(f'PASS: Literal supplement text compiles ({form})')
+    finally:
+        literal_probe.unlink(missing_ok=True)
     for annotation, default, message in (
             ('list[int]', '[9007199254740993]', 'portable range'),
             ('list[dict[str, tuple[int]]]', '[{"a": (-9007199254740993,)}]', 'portable range'),
@@ -66,6 +87,8 @@ try:
         for annotation, dart_type, value in [('int', 'int', '1'),
                 ('None', '()', '()'), ('Any', 'MontyValue', 'const MontyNone()'),
                 ('int', 'BigInt', "BigInt.one"),
+                ('int | str', 'HostUnion', 'const HostUnion(0, 1)'),
+                ('Token', 'Token', 'const Token()'),
                 ('Optional[list[int]]', 'List<int>?', 'null'),
                 ('list[int]', 'List<int>', '<int>[]'),
                 ('set[str]', 'Set<String>', '<String>{}'),
@@ -76,15 +99,17 @@ try:
             job = dict(name='negative', library='reject_future.dart',
                        source=f'from typing import Any, Optional, Literal\ndef value() -> {annotation}: ...',
                        source_path='negative.pyi', inline=True, form=form,
-                       integers='BigInt' if dart_type == 'BigInt' else 'int')
+                       integers='BigInt' if dart_type == 'BigInt' else 'int',
+                       codecs={'Token': {'type': 'Token', 'member': 'codec'}} if annotation == 'Token' else {})
             generated = emitter.Lowering(job).emit()
             if form == 'functions':
-                invocation = f'Future<{dart_type}> callback(_$NegativeValueArgs args) async {{ {"return " + value + ";" if value else ""} }}\nvoid main() {{ _$negativeFunctions($value: callback); }}'
+                invocation = f'Future<{dart_type}> callback(_$NegativeValueArgs args) async {{ {"return " + value + ";" if value else ""} }}\nvoid main() {{ _$negativeFunctions({"supplement: throw UnimplementedError(), " if annotation == "Token" else ""}$value: callback); }}'
                 code = 'ARGUMENT_TYPE_NOT_ASSIGNABLE'
             else:
                 invocation = f'final class Bad implements _$NegativeHost {{ @override Future<{dart_type}> value(_$NegativeValueArgs args) async {{ {"return " + value + ";" if value else ""} }} }}\nvoid main() {{}}'
                 code = 'INVALID_OVERRIDE'
-            negative.write_text("import 'package:dart_monty/dart_monty.dart';\n" + generated + '\n' + invocation)
+            token = 'final class Token { const Token(); }\n' if annotation == 'Token' else ''
+            negative.write_text("import 'package:dart_monty/dart_monty.dart';\n" + token + generated + '\n' + invocation)
             result = subprocess.run(['dart', '--suppress-analytics', 'analyze', '--format', 'machine', str(negative)], cwd=ROOT,
                                     text=True, capture_output=True)
             output = result.stdout + result.stderr
