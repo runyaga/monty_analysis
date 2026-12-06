@@ -1133,3 +1133,51 @@ The runtime consumer fails with `InvalidHostDeclaration(unions.Token): Unsupport
 The unmodified fresh clone's Python suite returns 0 with 84 tests and one skip because its default runtime checkout is absent.
 `git diff --check` returns 0.
 No files are staged or committed.
+
+## 2026-12-06: Codex review round 8 archive checks
+
+The archive checker analyzes each installed package's complete `lib/` directory with `--fatal-infos`.
+The installed package uses the consumer's resolved package map with absolute root URIs.
+The compiler imports every library and the runtime loads each literal asset.
+A regression archive contains an unused public-library import with severity `info` and fails analysis.
+Encoded directive coverage reaches the compiler through a used import.
+Unknown SDK directives fail installed-library analysis without the static precheck.
+
+The checker refreshes root and plugin package configurations with `dart pub get` on every run.
+Missing runtime dependencies and unregistered archives report the missing package name.
+Regression tests cover stale configurations after pubspec and lockfile changes.
+
+The entrypoint catches startup, configuration, process, filesystem, and cleanup failures.
+Local server request, response-close, and stream errors remain within the failure boundary.
+Exit codes are 0 for success, 64 for usage, 65 for failures, and 69 for blocked publication.
+Startup tests cover denied localhost binds, filesystem errors, malformed configuration errors, and type errors.
+
+Commands use `dart --suppress-analytics` because the sandbox blocks the default telemetry write.
+
+| Command | Exit | Tail |
+| --- | --- | --- |
+| Root `dart analyze --fatal-infos` | 0 | `No issues found!` |
+| Root `dart test --reporter expanded` | 0 | `00:26 +44 ~1: All tests passed!` |
+| Plugin `dart analyze --fatal-infos` | 0 | `No issues found!` |
+| Plugin `dart test --reporter expanded` | 0 | `00:01 +38: All tests passed!` |
+| Worktree `dart run tool/check_packages.dart` | 69 | `BLOCKED_ON_PUBLISH: publish monty_analysis before the plugin.` |
+| Fresh clone `dart run tool/check_packages.dart` | 69 | `BLOCKED_ON_PUBLISH: publish monty_analysis before the plugin.` |
+| `dart run tool/check_packages.dart --invalid` | 64 | `FAILED: Usage: dart run tool/check_packages.dart [--local-hosted]` |
+
+The fresh clone contains the uncommitted patch and receives only root `dart pub get` before the checker.
+Its plugin package configuration is absent before the checker starts.
+Both package-check runs report these lines:
+
+```text
+monty_analysis archive toolchain PASSED (4 libraries, 7 assets).
+monty_analysis_plugin archive toolchain PASSED (2 libraries, 7 assets).
+Hosted plugin consumer analyze exit 0
+```
+
+`python3 -m unittest discover -s test -p 'test*.py'` returns 1 in the worktree after 84 tests.
+The external runtime checkout rejects `unions.Token` with `InvalidHostDeclaration`.
+The fresh clone's Python suite returns 0 with `Ran 84 tests` and `OK (skipped=1)`.
+Its external runtime checkout is absent.
+The root Dart suite skips the absent native checker binary.
+`git diff --check` returns 0.
+No files are staged or committed.

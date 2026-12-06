@@ -63,6 +63,89 @@ void main() {
     );
   });
 
+  test(
+    'existing configurations refresh changed dependencies and lockfiles',
+    () async {
+      final package = Directory.systemTemp.createTempSync('stale-package-');
+      addTearDown(() => package.deleteSync(recursive: true));
+      final spec = File('${package.path}/pubspec.yaml')
+        ..writeAsStringSync(
+          'name: stale_fixture\nenvironment:\n  sdk: ^3.14.0\n',
+        );
+      final config = await ensurePackageConfiguration(package.path);
+      final dependency = Directory('${package.path}/dependency')..createSync();
+      File('${dependency.path}/pubspec.yaml').writeAsStringSync(
+        'name: local_dependency\nenvironment:\n  sdk: ^3.14.0\n',
+      );
+      spec.writeAsStringSync('''name: stale_fixture
+environment:
+  sdk: ^3.14.0
+dependencies:
+  local_dependency:
+    path: dependency
+''');
+      config.setLastModifiedSync(DateTime(2000));
+      await ensurePackageConfiguration(package.path);
+      expect(resolvedPackageRoots(config), contains('local_dependency'));
+
+      config.writeAsStringSync('{"configVersion":2,"packages":[]}');
+      config.setLastModifiedSync(DateTime(2000));
+      File('${package.path}/pubspec.lock').setLastModifiedSync(DateTime.now());
+      await ensurePackageConfiguration(package.path);
+      expect(resolvedPackageRoots(config), contains('local_dependency'));
+    },
+  );
+
+  test('invalid arguments print usage and exit 64', () async {
+    final result = await Process.run(Platform.resolvedExecutable, [
+      '--suppress-analytics',
+      'run',
+      'tool/check_packages.dart',
+      '--invalid',
+    ]);
+    expect(result.exitCode, 64);
+    expect(
+      '${result.stderr}',
+      contains(
+        'FAILED: Usage: dart run tool/check_packages.dart [--local-hosted]',
+      ),
+    );
+    expect('${result.stderr}', isNot(contains('Unhandled exception')));
+  });
+
+  test('startup errors report a failure and return 65', () async {
+    for (final error in <Object>[
+      const SocketException('Localhost bind denied'),
+      const FileSystemException('Temporary directory denied'),
+      const FormatException('Malformed package configuration'),
+      TypeError(),
+    ]) {
+      final messages = <String>[];
+      final code = await runPackageCheck(
+        [],
+        start: () async => throw error,
+        reportFailure: messages.add,
+      );
+      expect(code, 65);
+      expect(messages.single, 'FAILED: $error');
+    }
+  });
+
+  test('unregistered archives report the missing package', () async {
+    final server = await LocalHostedRehearsal.start();
+    addTearDown(server.close);
+    await expectLater(
+      server.checkArchiveToolchain('absent'),
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'diagnostic',
+          'No registered archive for absent',
+        ),
+      ),
+    );
+  });
+
   test('failed dependency resolution names the pub get command', () async {
     final package = Directory.systemTemp.createTempSync('invalid-package-');
     addTearDown(() => package.deleteSync(recursive: true));
@@ -624,50 +707,86 @@ class MontyPlugin extends Plugin {
     }
   }, timeout: const Timeout(Duration(minutes: 2)));
 
-  for (final uri in ['src%2Fhostgen/hostgen.dart', 'dart:missing_round7']) {
-    test(
-      'archive compiler rejects $uri without the static pre-check',
-      () async {
-        final server = await LocalHostedRehearsal.start();
-        final fixture = Directory('${server.temporary.path}/fixture')
-          ..createSync();
-        try {
-          File('${fixture.path}/pubspec.yaml')
-              .writeAsStringSync('''name: archive_fixture
+  test('installed public library diagnostics fail under fatal infos', () async {
+    final server = await LocalHostedRehearsal.start();
+    addTearDown(server.close);
+    final fixture = Directory('${server.temporary.path}/fixture')..createSync();
+    File('${fixture.path}/pubspec.yaml')
+        .writeAsStringSync('''name: archive_fixture
 version: 0.160.0
 environment:
   sdk: ^3.14.0
 ''');
-          Directory('${fixture.path}/lib/src/src/hostgen')
-              .createSync(recursive: true);
-          File('${fixture.path}/lib/public.dart').writeAsStringSync('library;');
-          File('${fixture.path}/lib/src/private.dart')
-              .writeAsStringSync("import '$uri';");
-          File('${fixture.path}/lib/src/src/hostgen/hostgen.dart')
-              .writeAsStringSync('library;');
-          await server.stage(fixture.path);
-          await expectLater(
-            server.checkArchiveToolchain(
-              'archive_fixture',
-              staticPrecheck: false,
-            ),
-            throwsA(
-              isA<StateError>().having(
-                (error) => error.message,
-                'compiler failure',
+    File('${fixture.path}/analysis_options.yaml').writeAsStringSync('''analyzer:
+  errors:
+    unused_import: info
+''');
+    Directory('${fixture.path}/lib').createSync();
+    File('${fixture.path}/lib/public.dart')
+        .writeAsStringSync("import 'dart:math';\nvoid publicFunction() {}\n");
+    await server.stage(fixture.path);
+    await expectLater(
+      server.checkArchiveToolchain('archive_fixture'),
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'analyzer failure',
+          allOf(
+            contains('toolchain analyze --fatal-infos'),
+            contains('unused_import'),
+            contains('info -'),
+          ),
+        ),
+      ),
+    );
+    expect(server.downloads['archive_fixture'], greaterThan(0));
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  for (final uri in ['src%2Fhostgen/hostgen.dart', 'dart:missing_round7']) {
+    test('archive toolchain rejects $uri without the static pre-check', () async {
+      final server = await LocalHostedRehearsal.start();
+      final fixture = Directory('${server.temporary.path}/fixture')
+        ..createSync();
+      try {
+        File('${fixture.path}/pubspec.yaml')
+            .writeAsStringSync('''name: archive_fixture
+version: 0.160.0
+environment:
+  sdk: ^3.14.0
+''');
+        Directory('${fixture.path}/lib/src/src/hostgen')
+            .createSync(recursive: true);
+        File('${fixture.path}/lib/public.dart').writeAsStringSync('library;');
+        File('${fixture.path}/lib/src/private.dart')
+            .writeAsStringSync("import '$uri';\nfinal value = marker;");
+        File('${fixture.path}/lib/src/src/hostgen/hostgen.dart')
+            .writeAsStringSync('const marker = 1;');
+        await server.stage(fixture.path);
+        await expectLater(
+          server.checkArchiveToolchain(
+            'archive_fixture',
+            staticPrecheck: false,
+          ),
+          throwsA(
+            isA<StateError>().having(
+              (error) => error.message,
+              'toolchain failure',
+              allOf(
                 contains(
-                  'toolchain compile kernel all.dart -o all.dill failed',
+                  uri.startsWith('dart:')
+                      ? 'toolchain analyze --fatal-infos'
+                      : 'toolchain compile kernel all.dart -o all.dill failed',
                 ),
+                contains(uri.startsWith('dart:') ? 'uri_does_not_exist' : uri),
               ),
             ),
-          );
-          expect(server.downloads['archive_fixture'], greaterThan(0));
-        } finally {
-          await server.close();
-        }
-      },
-      timeout: const Timeout(Duration(minutes: 2)),
-    );
+          ),
+        );
+        expect(server.downloads['archive_fixture'], greaterThan(0));
+      } finally {
+        await server.close();
+      }
+    }, timeout: const Timeout(Duration(minutes: 2)));
   }
 
   for (final present in [true, false]) {

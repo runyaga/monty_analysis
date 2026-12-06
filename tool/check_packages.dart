@@ -402,14 +402,24 @@ class LocalHostedRehearsal {
   final versions = <String, Map<String, Object?>>{};
   final archives = <String, List<int>>{};
   final downloads = <String, int>{};
+  String? serverFailure;
   String get url => 'http://localhost:${server.port}';
 
   static Future<LocalHostedRehearsal> start() async {
-    final hosted = LocalHostedRehearsal(
-      await HttpServer.bind(InternetAddress.loopbackIPv4, 0),
-    );
-    hosted.server.listen(hosted.handle);
-    return hosted;
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    try {
+      final hosted = LocalHostedRehearsal(server);
+      hosted.server.listen(
+        hosted.handle,
+        onError: (Object error) {
+          hosted.serverFailure = 'Local hosted server failed: $error';
+        },
+      );
+      return hosted;
+    } catch (_) {
+      await server.close(force: true);
+      rethrow;
+    }
   }
 
   Future<void> stage(String directory) async {
@@ -443,11 +453,20 @@ class LocalHostedRehearsal {
 
   Future<void> handle(HttpRequest request) async {
     try {
+      await _respond(request);
+    } catch (error) {
+      serverFailure = 'Local hosted request failed: $error';
+    }
+  }
+
+  Future<void> _respond(HttpRequest request) async {
+    try {
       final name = request.uri.pathSegments.last.replaceFirst(
         RegExp(r'-0\.160\.0\.tar\.gz$'),
         '',
       );
       final version = versions[name];
+      final archive = archives[name];
       if (request.uri.path == '/api/packages/$name' && version != null) {
         request.response.headers.contentType = ContentType.json;
         request.response.write(
@@ -458,9 +477,9 @@ class LocalHostedRehearsal {
           }),
         );
       } else if (request.uri.path == '/archives/$name-0.160.0.tar.gz' &&
-          archives.containsKey(name)) {
+          archive != null) {
         downloads.update(name, (count) => count + 1, ifAbsent: () => 1);
-        request.response.add(archives[name]!);
+        request.response.add(archive);
       } else {
         final upstream = await client.getUrl(
           Uri.parse('https://pub.dev').resolveUri(request.uri),
@@ -473,7 +492,11 @@ class LocalHostedRehearsal {
       request.response.statusCode = HttpStatus.badGateway;
       request.response.write('$error');
     } finally {
-      await request.response.close();
+      try {
+        await request.response.close();
+      } catch (error) {
+        serverFailure = 'Cannot close local hosted response: $error';
+      }
     }
   }
 
@@ -481,10 +504,12 @@ class LocalHostedRehearsal {
     String name, {
     bool staticPrecheck = true,
   }) async {
+    final bytes = archives[name];
+    if (bytes == null) throw StateError('No registered archive for $name');
     final extracted = Directory('${temporary.path}/extracted-$name')
       ..createSync();
     final archive = File('${temporary.path}/toolchain-$name.tar.gz')
-      ..writeAsBytesSync(archives[name]!);
+      ..writeAsBytesSync(bytes);
     final unpack = await Process.run('tar', [
       '-xzf',
       archive.path,
@@ -532,10 +557,31 @@ dependencies:
     }
 
     await run(['pub', 'get']);
+    final roots = resolvedPackageRoots(
+      File('${consumer.path}/.dart_tool/package_config.json'),
+    );
+    final libraryRoot = roots[name];
+    if (libraryRoot == null) {
+      throw StateError('Installed package configuration lacks $name');
+    }
+    // Installed libraries use the consumer's resolved dependency graph.
+    final consumerConfig = File(
+      '${consumer.path}/.dart_tool/package_config.json',
+    );
+    final installedConfig =
+        jsonDecode(consumerConfig.readAsStringSync()) as Map<String, dynamic>;
+    for (final value in installedConfig['packages'] as List<dynamic>) {
+      final package = value as Map<String, dynamic>;
+      package['rootUri'] = consumerConfig.uri
+          .resolve(package['rootUri'] as String)
+          .toString();
+    }
+    final installedTool = Directory.fromUri(
+      libraryRoot.resolve('../.dart_tool/'),
+    )..createSync(recursive: true);
+    File('${installedTool.path}/package_config.json')
+        .writeAsStringSync(jsonEncode(installedConfig));
     if (staticPrecheck) {
-      final roots = resolvedPackageRoots(
-        File('${consumer.path}/.dart_tool/package_config.json'),
-      );
       checkArchiveReferences(
         name,
         sources,
@@ -578,10 +624,7 @@ dependencies:
       for (final (index, path) in paths.indexed)
         "import 'package:$name/$path' as library$index;",
     ].join('\n');
-    File('${consumer.path}/public.dart').writeAsStringSync(
-      imports(libraries.where((path) => !path.startsWith('src/'))),
-    );
-    await run(['analyze', '--fatal-infos', 'public.dart']);
+    await run(['analyze', '--fatal-infos', libraryRoot.toFilePath()]);
     File('${consumer.path}/all.dart').writeAsStringSync('''${imports(libraries)}
 ${assets.paths.isEmpty ? '' : "import 'package:monty_analysis/src/package_asset.dart' as assets;"}
 Future<void> main() async {
@@ -635,9 +678,15 @@ final plugin = MontyPlugin();
   }
 
   Future<void> close() async {
-    await server.close(force: true);
-    client.close(force: true);
-    temporary.deleteSync(recursive: true);
+    try {
+      await server.close(force: true);
+    } finally {
+      try {
+        client.close(force: true);
+      } finally {
+        temporary.deleteSync(recursive: true);
+      }
+    }
   }
 }
 
@@ -659,45 +708,52 @@ class _AssetCalls extends RecursiveAstVisitor<void> {
 }
 
 Future<void> main(List<String> arguments) async {
-  require(
-    arguments.every((arg) => arg == '--local-hosted'),
-    'Usage: dart run tool/check_packages.dart [--local-hosted]',
-  );
-  final local = await LocalHostedRehearsal.start();
+  exitCode = await runPackageCheck(arguments);
+}
+
+/// Exit codes: 0 success, 64 usage, 65 failure, 69 blocked publication.
+Future<int> runPackageCheck(
+  List<String> arguments, {
+  Future<LocalHostedRehearsal> Function() start = LocalHostedRehearsal.start,
+  void Function(String)? reportFailure,
+}) async {
+  void report(Object error) =>
+      (reportFailure ?? stderr.writeln)('FAILED: $error');
+  if (arguments.any((arg) => arg != '--local-hosted')) {
+    report('Usage: dart run tool/check_packages.dart [--local-hosted]');
+    return 64;
+  }
   try {
-    await _checkPackages(
-      local,
-      localPublication: arguments.contains('--local-hosted'),
-    );
-  } on StateError catch (error) {
-    stderr.writeln('FAILED: ${error.message}');
-    exitCode = 65;
-  } on FileSystemException catch (error) {
-    stderr.writeln('FAILED: $error');
-    exitCode = 65;
-  } on ProcessException catch (error) {
-    stderr.writeln('FAILED: $error');
-    exitCode = 65;
-  } finally {
-    await local.close();
+    final local = await start();
+    try {
+      final result = await _checkPackages(
+        local,
+        localPublication: arguments.contains('--local-hosted'),
+      );
+      require(local.serverFailure == null, '${local.serverFailure}');
+      return result;
+    } finally {
+      await local.close();
+    }
+  } catch (error) {
+    report(error);
+    return 65;
   }
 }
 
 Future<File> ensurePackageConfiguration(String directory) async {
   final config = File('$directory/.dart_tool/package_config.json');
-  if (!config.existsSync()) {
-    final get = await Process.run(Platform.resolvedExecutable, [
-      '--suppress-analytics',
-      'pub',
-      'get',
-    ], workingDirectory: directory);
-    require(
-      get.exitCode == 0 && config.existsSync(),
-      'Run `dart pub get` in $directory. '
-      'Dependency resolution failed (exit ${get.exitCode}):\n'
-      '${get.stdout}\n${get.stderr}',
-    );
-  }
+  final get = await Process.run(Platform.resolvedExecutable, [
+    '--suppress-analytics',
+    'pub',
+    'get',
+  ], workingDirectory: directory);
+  require(
+    get.exitCode == 0 && config.existsSync(),
+    'Run `dart pub get` in $directory. '
+    'Dependency resolution failed (exit ${get.exitCode}):\n'
+    '${get.stdout}\n${get.stderr}',
+  );
   return config;
 }
 
@@ -724,13 +780,13 @@ Future<void> createPackageArchive(
   );
 }
 
-Future<void> _checkPackages(
+Future<int> _checkPackages(
   LocalHostedRehearsal local, {
   required bool localPublication,
 }) async {
   final staging = Directory.systemTemp.createTempSync('a5-hosted-');
   try {
-    await _checkStagedPackages(
+    return await _checkStagedPackages(
       local,
       staging,
       localPublication: localPublication,
@@ -740,7 +796,7 @@ Future<void> _checkPackages(
   }
 }
 
-Future<void> _checkStagedPackages(
+Future<int> _checkStagedPackages(
   LocalHostedRehearsal local,
   Directory staging, {
   required bool localPublication,
@@ -810,7 +866,12 @@ Future<void> _checkStagedPackages(
     final visited = <String>{};
     void checkRuntime(String packageName) {
       if (!visited.add(packageName)) return;
-      final path = packages[packageName]!;
+      final path = packages[packageName];
+      if (path == null) {
+        throw StateError(
+          '$directory package configuration lacks runtime dependency $packageName',
+        );
+      }
       final package = pubspec(path);
       require(package['hooks'] == null, '$packageName has hooks');
       require(
@@ -994,12 +1055,13 @@ Future<void> _checkStagedPackages(
       );
     }
   }
-  exitCode = packageCheckExitCode(statuses);
+  final result = packageCheckExitCode(statuses);
   stdout.writeln(
-    exitCode == 65
+    result == 65
         ? 'FAILED: package validation requires exit 0 and zero warnings.'
-        : exitCode == 69
+        : result == 69
         ? 'BLOCKED_ON_PUBLISH: publish monty_analysis before the plugin.'
         : 'PASSED: both packages pass every dry run with zero warnings.',
   );
+  return result;
 }
