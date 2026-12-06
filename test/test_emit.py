@@ -79,7 +79,7 @@ class Counter:
 
     def test_container_result_is_awaited_before_conversion(self):
         output = generate('''
-def values() -> list[list[int]]: ...
+def nested() -> list[list[int]]: ...
 async def mapping() -> dict[str, list[int]]: ...
 from typing import overload
 @overload
@@ -90,7 +90,7 @@ class Counter:
     @staticmethod
     async def items() -> list[int]: ...
 ''')
-        for handler in ('values', 'choose1', 'choose2', 'counterItems'):
+        for handler in ('nested', 'choose1', 'choose2', 'counterItems'):
             self.assertRegex(output, r'\(await ' + handler + r'\([^\n]+\)\)\.map\(')
         self.assertRegex(output, r'\(await mapping\([^\n]+\)\)\.entries')
 
@@ -165,6 +165,65 @@ async def fetch(value: Value) -> bytes:
             with self.subTest(source=source), self.assertRaisesRegex(ValueError, 'collision'):
                 generate(source)
 
+    def test_identifier_policy_covers_aliases_and_ambiguous_scopes(self):
+        for form in ('functions', 'class'):
+            job = dict(name='sample', library='sample.dart', source_path='sample.pyi',
+                       source='def to_string(String: str, runtime_type: int, int: int) -> str: ...',
+                       inline=True, form=form, integers='int')
+            output = emit.Lowering(job).emit()
+            for field in ('final String $String;', 'final int $runtimeType;', 'final int $int;'):
+                self.assertIn(field, output)
+            self.assertIn("positionalOrKeyword('String',", output)
+            if form == 'class':
+                self.assertIn('String $toString(', output)
+        for source in (
+                'class A:\n    runtime_type: int\n    runtimeType: int',
+                'class Foo: ...\nclass foo: ...',
+                'class A:\n    x: int\n    x: int',
+                'class FArgs: ...\ndef f() -> list[int]: ...',
+                'from typing import overload\n@overload\ndef f(x: str) -> list[int]: ...\n@overload\ndef f(x: bool) -> list[int]: ...\ndef f1() -> list[int]: ...',
+                'def state() -> list[int]: ...',
+                'def f(*p: int) -> list[int]: ...'):
+            with self.subTest(source=source), self.assertRaisesRegex(ValueError, 'collision.*[Cc]hoose'):
+                generate(source)
+
+    def test_generated_and_policy_names_share_collision_checks(self):
+        for alias in ('==', '_$SampleFArgs', '$f'):
+            job = dict(name='sample', library='sample.dart', source_path='sample.pyi',
+                       source='def f() -> str: ...', inline=True, form='class',
+                       aliases={'f': alias})
+            with self.subTest(alias=alias), self.assertRaisesRegex(ValueError, 'explicit reversible alias'):
+                emit.Lowering(job).emit()
+        with self.assertRaisesRegex(ValueError, 'supplement member collision.*choose'):
+            generate('def a_b(c: int = ...) -> int: ...\ndef a(b_c: int = ...) -> int: ...')
+        with self.assertRaisesRegex(ValueError, 'collision.*choose'):
+            generate('class A:\n    def b(self) -> int: ...\ndef a_b() -> int: ...')
+        lowering = emit.Lowering(dict(name='sample', library='sample.dart',
+            source_path='sample.pyi', source='', inline=True, form='functions'))
+        with self.assertRaisesRegex(ValueError, 'collision.*choose'):
+            lowering.checked_output('final class _$ABArgs {}\nfinal class _$ABArgs {}')
+
+    def test_library_jobs_reject_shared_generated_names(self):
+        import json
+        jobs = [dict(name=name, library='sample.dart', source_path='sample.pyi',
+                     source='def f() -> str: ...', inline=True, form='functions')
+                for name in ('a_b', 'aB')]
+        with tempfile.TemporaryDirectory() as temporary:
+            result = subprocess.run([sys.executable, str(Path(emit.__file__).resolve())],
+                                    input=json.dumps(dict(jobs=jobs, hashes={})), cwd=temporary,
+                                    text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('MONTY_NAME_COLLISION', result.stderr)
+            self.assertIn('choose distinct aliases', result.stderr)
+            self.assertEqual(list(Path(temporary).iterdir()), [])
+
+    def test_codec_type_names_escape_in_fields(self):
+        output = emit.Lowering(dict(name='sample', library='sample.dart',
+            source_path='sample.pyi', source='def f(tiny: T) -> T: ...',
+            inline=True, form='functions',
+            codecs={'T': {'type': 'tiny', 'member': 'codec'}})).emit()
+        self.assertIn('final tiny $tiny;', output)
+
     def test_no_contract_code_executes(self):
         output = generate('def value() -> int:\n    raise RuntimeError("must not run")')
         self.assertIn('.returns(HostTypes.intValue)', output)
@@ -208,6 +267,7 @@ async def fetch(value: Value) -> bytes:
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('PASS: runtime shapes', result.stdout)
         self.assertIn('Future<BigInt> (class)', result.stdout)
+        self.assertIn('identifier names (class, inline=False)', result.stdout)
 
     def test_object_requires_an_explicit_descriptor(self):
         with self.assertRaisesRegex(ValueError, 'object has no runtime descriptor; use typing.Any'):

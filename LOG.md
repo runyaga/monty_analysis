@@ -521,3 +521,50 @@ The Python suite and standalone consumer pass when run sequentially.
 
 Generated scalar factory callers must use prefixed labels, such as $greet.
 This task creates no commit and edits no dart_monty2 files.
+
+## A1 group 1 identifier collision policy (2026-12-05)
+
+The identifier helper escapes Dart words, Object members, uppercase names, primitive type names, and codec type tokens with $.
+Scalar factory callback parameters always use $.
+Invalid identifiers require an explicit ASCII alias.
+Ambiguous names in one Dart scope fail with MONTY_NAME_COLLISION and an alias hint.
+Python descriptors retain source names.
+
+Identifier sites and rules:
+
+- Argument fields, Python class fields, and class-form methods use the helper's escape policy.
+- Scalar callback parameters use the helper's forced $ prefix.
+- Deferred callbacks and variadic decoder locals reject generator local collisions.
+- Class member adapters reject collisions with existing free functions before insertion.
+- Argument classes, declarations, shapes, signatures, decoders, unions, module holders, hosts, and factories use private _$ names.
+- The helper checks final top-level names within each job and across jobs sharing a library.
+- Supplement codec, integer, default, and alias members use the helper and track recipe owners.
+- Fixed named record labels carry no Python identifiers. Positional records carry no names.
+- The emitter produces no typedef declarations. The unused exception constant name generator is absent.
+
+Factory knowledge: no prior decision found for identifier collision policy.
+
+The generative test builds one .pyi from SDK types, runtime type declarations, language words, and adversarial spellings.
+The runtime source scan includes public declarations beyond the exported API.
+Each of 569 names appears in functions and class form, with inline and module factories.
+Each output passes dart analyze --fatal-infos through verify.py and the Python unittest suite.
+The scalar goldens include String, runtime_type, and to_string.
+The lane D golden regenerates without a content change.
+Deferred identifier sites have Python regression checks.
+The runtime analyzer probes cover scalar declarations.
+The operator == spelling cannot appear as a Python identifier. An alias with that spelling fails validation.
+
+Commands and output tails:
+
+- `python3 -m unittest discover -s test -p 'test*.py'`: exit 0.
+  Tail: `Ran 34 tests in 8.462s`, `OK`.
+- `python3 test/fixtures/runtime_consumer/verify.py`: exit 0.
+  Tail: `PASS: analyzer rejects generated sync callback returning Future<BigInt> (class)`.
+- `dart --suppress-analytics analyze --fatal-infos`: exit 0.
+  Tail: `Analyzing monty_analysis-a1...`, `No issues found!`.
+- `dart --suppress-analytics test`: exit 0.
+  Tail: `+12 ~1: All tests passed!`.
+  The native checker test skips because its native asset is absent.
+- `git diff --check`: exit 0, no output.
+
+No commit. No dart_monty2 edits.

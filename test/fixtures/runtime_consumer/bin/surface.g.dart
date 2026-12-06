@@ -72,6 +72,17 @@ final _$SurfaceHostTypeShape = HostCallableShape(
   result: _$SurfaceHostTypeSignature.shape.result,
   isAsync: false,
 );
+final class _$SurfaceToStringArgs {
+  const _$SurfaceToStringArgs(this.$String, this.$runtimeType);
+  final String $String;
+  final int $runtimeType;
+}
+final _$SurfaceToStringSignature = HostSignature.parameter(const HostParameter<String>.positionalOrKeyword('String', HostTypes.string)).and(const HostParameter<int>.positionalOrKeyword('runtime_type', HostTypes.intValue)).returns(HostTypes.string);
+final _$SurfaceToStringShape = HostCallableShape(
+  parameters: _$SurfaceToStringSignature.shape.parameters,
+  result: _$SurfaceToStringSignature.shape.result,
+  isAsync: false,
+);
 abstract interface class _$SurfaceDeclaration {
   String get name;
   String? get docs;
@@ -168,6 +179,19 @@ final class _$SurfaceHostTypeDeclaration implements _$SurfaceDeclaration {
   HostSignature<(), int> get signature => _$SurfaceHostTypeSignature;
   _$SurfaceHostTypeArgs arguments(() value) => _$SurfaceHostTypeArgs();
 }
+final class _$SurfaceToStringDeclaration implements _$SurfaceDeclaration {
+  const _$SurfaceToStringDeclaration(this.callback);
+  @override
+  String get name => 'to_string';
+  @override
+  String? get docs => null;
+  @override
+  HostCallableShape get shape => _$SurfaceToStringShape;
+  final String Function(_$SurfaceToStringArgs args) callback;
+  String call(_$SurfaceToStringArgs args) => callback(args);
+  HostSignature<(String, int), String> get signature => _$SurfaceToStringSignature;
+  _$SurfaceToStringArgs arguments((String, int) value) => _$SurfaceToStringArgs(value.$1, value.$2);
+}
 Map<String, _$SurfaceDeclaration> _$surfaceFunctions({
   required String Function(_$SurfaceGreetArgs args) $greet,
   required () Function(_$SurfaceScalarArgs args) $scalar,
@@ -176,6 +200,7 @@ Map<String, _$SurfaceDeclaration> _$surfaceFunctions({
   required int Function(_$SurfaceMapArgs args) $Map,
   required int Function(_$SurfaceListArgs args) $List,
   required int Function(_$SurfaceHostTypeArgs args) $HostType,
+  required String Function(_$SurfaceToStringArgs args) $toString,
 }) {
   return Map.unmodifiable({
     'greet': _$SurfaceGreetDeclaration($greet),
@@ -185,5 +210,6 @@ Map<String, _$SurfaceDeclaration> _$surfaceFunctions({
     'Map': _$SurfaceMapDeclaration($Map),
     'List': _$SurfaceListDeclaration($List),
     'HostType': _$SurfaceHostTypeDeclaration($HostType),
+    'to_string': _$SurfaceToStringDeclaration($toString),
   });
 }

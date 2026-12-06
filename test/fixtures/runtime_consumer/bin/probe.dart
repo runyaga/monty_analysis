@@ -28,6 +28,7 @@ Future<void> main() async {
     $Map: (args) => 11,
     $List: (args) => 12,
     $HostType: (args) => 13,
+    $toString: (args) => '${args.$String}:${args.$runtimeType}',
   );
   final module = _$moduleModule(
     $greet: (args) => args.firstName,
@@ -37,12 +38,13 @@ Future<void> main() async {
     $Map: (args) => 21,
     $List: (args) => 22,
     $HostType: (args) => 23,
+    $toString: (args) => args.$String,
   );
   final modules = module.functions;
   check(module.name == 'module', 'module name');
   check(module.docs == 'Scalar host tools.', 'module docs');
-  check(declarations.length == 7, 'free function inventory');
-  check(modules.length == 7, 'module function inventory');
+  check(declarations.length == 8, 'free function inventory');
+  check(modules.length == 8, 'module function inventory');
   check(
     (declarations['Map']! as _$SurfaceMapDeclaration)(
           const _$SurfaceMapArgs(),
@@ -82,6 +84,16 @@ Future<void> main() async {
   );
   print(
     'PASS: Map, List, and HostType callbacks compile and run in both factories',
+  );
+  final toString = declarations['to_string']! as _$SurfaceToStringDeclaration;
+  check(
+    toString(const _$SurfaceToStringArgs('text', 3)) == 'text:3',
+    'escaped fields',
+  );
+  check(toString.shape.parameters[0].name == 'String', 'Python String name');
+  check(
+    toString.shape.parameters[1].name == 'runtime_type',
+    'Python Object member name',
   );
   final greet = declarations['greet']! as _$SurfaceGreetDeclaration;
   check(greet.name == 'greet', 'Python name');

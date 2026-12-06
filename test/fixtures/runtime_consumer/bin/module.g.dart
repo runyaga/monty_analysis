@@ -72,6 +72,17 @@ final _$ModuleHostTypeShape = HostCallableShape(
   result: _$ModuleHostTypeSignature.shape.result,
   isAsync: false,
 );
+final class _$ModuleToStringArgs {
+  const _$ModuleToStringArgs(this.$String, this.$runtimeType);
+  final String $String;
+  final int $runtimeType;
+}
+final _$ModuleToStringSignature = HostSignature.parameter(const HostParameter<String>.positionalOrKeyword('String', HostTypes.string)).and(const HostParameter<int>.positionalOrKeyword('runtime_type', HostTypes.intValue)).returns(HostTypes.string);
+final _$ModuleToStringShape = HostCallableShape(
+  parameters: _$ModuleToStringSignature.shape.parameters,
+  result: _$ModuleToStringSignature.shape.result,
+  isAsync: false,
+);
 abstract interface class _$ModuleDeclaration {
   String get name;
   String? get docs;
@@ -168,6 +179,19 @@ final class _$ModuleHostTypeDeclaration implements _$ModuleDeclaration {
   HostSignature<(), int> get signature => _$ModuleHostTypeSignature;
   _$ModuleHostTypeArgs arguments(() value) => _$ModuleHostTypeArgs();
 }
+final class _$ModuleToStringDeclaration implements _$ModuleDeclaration {
+  const _$ModuleToStringDeclaration(this.callback);
+  @override
+  String get name => 'to_string';
+  @override
+  String? get docs => null;
+  @override
+  HostCallableShape get shape => _$ModuleToStringShape;
+  final String Function(_$ModuleToStringArgs args) callback;
+  String call(_$ModuleToStringArgs args) => callback(args);
+  HostSignature<(String, int), String> get signature => _$ModuleToStringSignature;
+  _$ModuleToStringArgs arguments((String, int) value) => _$ModuleToStringArgs(value.$1, value.$2);
+}
 final class _$ModuleModuleDeclarations {
   const _$ModuleModuleDeclarations(this.functions);
   String get name => 'module';
@@ -182,6 +206,7 @@ _$ModuleModuleDeclarations _$moduleModule({
   required int Function(_$ModuleMapArgs args) $Map,
   required int Function(_$ModuleListArgs args) $List,
   required int Function(_$ModuleHostTypeArgs args) $HostType,
+  required String Function(_$ModuleToStringArgs args) $toString,
 }) {
   return _$ModuleModuleDeclarations(Map.unmodifiable({
     'greet': _$ModuleGreetDeclaration($greet),
@@ -191,5 +216,6 @@ _$ModuleModuleDeclarations _$moduleModule({
     'Map': _$ModuleMapDeclaration($Map),
     'List': _$ModuleListDeclaration($List),
     'HostType': _$ModuleHostTypeDeclaration($HostType),
+    'to_string': _$ModuleToStringDeclaration($toString),
   }));
 }

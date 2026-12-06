@@ -25,7 +25,12 @@ def quote(value):
     return "'" + json.dumps(value, ensure_ascii=False)[1:-1].replace('\\"', '"').replace("'", "\\'").replace('$', r'\$') + "'"
 
 
-KEYWORDS = set('abstract as assert async await base break case catch class const continue covariant default deferred do dynamic else enum export extends extension external factory false final finally for Function get hide if implements import in interface is late library mixin new null of on operator part required rethrow return sealed set show static super switch sync this throw true try type typedef var void when while with yield'.split())
+KEYWORDS = set('abstract as assert async augment await base break case catch class const continue covariant default deferred do dynamic else enum export extends extension external factory false final finally for Function get hide if implements import in inout interface is late library mixin native new null of on operator out part patch required rethrow return sealed set show source static super switch sync this throw true try type typedef var void when while with yield'.split())
+
+OBJECT_MEMBERS = {'toString', 'hashCode', 'runtimeType', 'noSuchMethod'}
+# Dollar escapes separate Python names from types and generator-owned locals.
+FACTORY_LOCALS = set('supplement session state values functions p k self cls generatedFunctions bindingError invokeHandler invokeAsyncHandler coroutine validateAlias tryBind bindingValueIdentities'.split())
+LOCAL_NAMES = FACTORY_LOCALS | set('args value key item entry raw positionalKeywords keywordCount'.split())
 
 # Match the runtime's python_rules.dart sandbox module names.
 SANDBOX_MODULE_NAMES = set('asyncio base64 binascii bisect collections copy csv dataclasses datetime decimal functools gc hashlib itertools json math os pathlib posixpath random re sys time tomllib typing unicodedata'.split())
@@ -78,7 +83,9 @@ class Lowering:
             if isinstance(node, ast.arg):
                 if not node.arg.isidentifier() or keyword.iskeyword(node.arg):
                     self.error(node, f'invalid parameter name: {node.arg}. Use a Python identifier that is not a Python keyword')
+        self.identifier_scopes = {}
         self.members = {}
+        self.member_origins = {}
         self.union_types = {}
         self.imports = {}
         self.aliases = {}
@@ -123,20 +130,52 @@ class Lowering:
         code = 'MONTY_SIGNATURE_OVERRIDE' if 'signature override' in message else 'MONTY_UNSUPPORTED_SOURCE'
         raise ValueError(f'{location["path"]}:{location["line"]}:{location["column"]}: {code} {message}')
 
-    def member(self, name, typ):
+    def member(self, name, typ, origin=None):
+        if name in self.member_origins and self.member_origins[name] != origin:
+            self.error(self.tree, f'supplement member collision: {name}; choose distinct aliases or policy members')
+        self.member_origins[name] = origin
+        name = self.identifier(name, self.tree, exact=True)
         if name in self.members and self.members[name] != typ:
-            self.error(self.tree, 'supplement member collision: ' + name)
+            self.error(self.tree, 'supplement member collision: ' + name + '; choose distinct policy members')
         self.members[name] = typ
         return 'supplement.' + name
 
-    def identifier(self, raw, node):
-        alias = self.job.get('aliases', {}).get(raw, camel(raw))
-        if not re.fullmatch(r'[a-zA-Z][a-zA-Z0-9]*', alias) or alias in KEYWORDS:
-            self.error(node, f'Dart name requires explicit reversible alias: {raw}')
-        if raw in self.job.get('aliases', {}):
+    def identifier(self, raw, node, *, scope=None, stem=False, exact=False, reserved=(), generated=False, unique=False, dollar=False):
+        """Escape external names and reject ambiguous names within each Dart scope."""
+        alias = raw if exact else self.job.get('aliases', {}).get(raw, camel(raw))
+        pattern = r'[_$a-zA-Z][_$a-zA-Z0-9]*' if generated else r'[a-zA-Z][a-zA-Z0-9]*'
+        if generated and any(alias in re.findall(r'[_$a-zA-Z][_$a-zA-Z0-9]*', policy['type']) for policy in self.codecs.values()):
+            self.error(node, f'Dart name collision: {alias} names a codec type; choose a distinct module name or alias')
+        if not re.fullmatch(pattern, alias):
+            if exact:
+                self.error(node, f'invalid Dart policy name: {raw}; choose an ASCII identifier in the module or codec configuration')
+            self.error(node, f'Dart name requires explicit reversible alias: {raw}; set aliases[{raw!r}] to an ASCII Dart name')
+        if not stem and not generated:
+            codec_names = {word for policy in self.codecs.values()
+                           for word in re.findall(r'[a-zA-Z][a-zA-Z0-9]*', policy['type'])}
+            if dollar or alias in KEYWORDS | OBJECT_MEMBERS | {'int', 'double', 'bool', 'num'} | codec_names or alias[0].isupper():
+                alias = '$' + alias
+        if alias in reserved:
+            self.error(node, f'Dart name collision: {raw} uses a generator local; choose an alias')
+        if scope is not None:
+            names = self.identifier_scopes.setdefault(scope, {})
+            if alias in names and (unique or names[alias] != raw):
+                self.error(node, f'Dart name collision: {raw} and {names[alias]}; choose distinct aliases')
+            names[alias] = raw
+        if not exact and raw in self.job.get('aliases', {}):
             field = 'alias' + ''.join(c if c.isascii() and c.isalnum() else 'U' + format(ord(c), '04x') for c in title(raw))
-            self.member(field, 'DartAlias')
+            self.member(field, 'DartAlias', ('alias', raw))
         return alias
+
+    def checked_output(self, output):
+        scope = ('library', object())
+        for line in output.splitlines():
+            match = re.match(r'(?:abstract interface class|final class|sealed class|const|final) ([\w$]+)', line)
+            if not match and line and not line[0].isspace():
+                match = re.match(r'.+? ([\w$]+)\(', line)
+            if match:
+                self.identifier(match[1], self.tree, scope=scope, exact=True, generated=True, unique=True)
+        return output
 
     def resolve(self, annotation):
         # Expand module-local aliases. Imports remain qualified, never silently Any.
@@ -157,7 +196,7 @@ class Lowering:
     def integer_policy(self):
         typ = self.integer_policies.get(self.context, self.ints)
         name = camel(self.context.replace('.', '_')) + 'Integer' if self.context in self.integer_policies else 'integer'
-        return typ, self.member(name, f'BindingCodec<{typ}>')
+        return typ, self.member(name, f'BindingCodec<{typ}>', ('integer', self.context if self.context in self.integer_policies else 'default'))
 
     def lower(self, annotation):
         if annotation is None:
@@ -255,8 +294,8 @@ class Lowering:
             right = self.encode(annotation.right, 'value')
             return f'switch ({value}) {{ {union}Left(:final value) => {left}, {union}Right(:final value) => {right} }}'
         if text in self.codecs:
-            member = self.codecs[text]['member']
-            return f'supplement.{member}.encode({value})'
+            member = self.member(self.codecs[text]['member'], f'BindingCodec<{self.codecs[text]["type"]}>')
+            return f'{member}.encode({value})'
         if text == 'bytes':
             return f'MontyBytes({value})'
         if text == 'int':
@@ -279,7 +318,7 @@ class Lowering:
             return f'bindingError({quote(key + ": missing required argument")})'
         value = ast.literal_eval(node)
         if value is Ellipsis or isinstance(value, (list, dict, set)):
-            return self.member(camel(key.replace('.', '_')) + 'Default', 'MontyValue Function()') + '()'
+            return self.member(camel(key.replace('.', '_')) + 'Default', 'MontyValue Function()', ('default', key)) + '()'
         if value is None: return 'const MontyNone()'
         if isinstance(value, bool): return f'const MontyBool({str(value).lower()})'
         if isinstance(value, int): return f'const MontyInt({value})'
@@ -368,13 +407,13 @@ class Lowering:
         lines.append(f'{return_type} {factory}(' + ('{' if entries else ') {'))
         for entry in entries:
             method, args, result, declaration = entry['callback']
-            lines.append(f'  required {result} Function({args} args) ${method},')
+            lines.append(f'  required {result} Function({args} args) {entry["parameter"]},')
         if entries:
             lines.append('}) {')
         lines.append('  return ' + ('' if job['inline'] else module + '(') + 'Map.unmodifiable({')
         for entry in entries:
             method, args, result, declaration = entry['callback']
-            lines.append(f'    {quote(declaration[0])}: {declaration[1]}(${method}),')
+            lines.append(f'    {quote(declaration[0])}: {declaration[1]}({entry["parameter"]}),')
         lines += ['  });' if job['inline'] else '  }));', '}']
         if job['form'] == 'class':
             lines.append(f'abstract interface class _${title(job["name"])}Host {{')
@@ -386,25 +425,25 @@ class Lowering:
 
     def emit_scalars(self, functions):
         """Emit handler-free shapes and typed callbacks without raw registration."""
-        mod = title(self.job['name'])
+        mod = title(self.identifier(camel(self.job['name']), self.tree, stem=True, exact=True))
         base = '_$' + mod + 'Declaration'
         lines = []
         entries = []
         used = set()
         for fn in functions:
-            method = self.identifier(fn.name, fn)
-            if title(method) in used:
-                self.error(fn, 'Dart name collision: ' + fn.name)
-            used.add(title(method))
-            prefix = '_$' + mod + title(method)
+            method = self.identifier(fn.name, fn, scope='methods')
+            if title(method.lstrip('$')) in used:
+                self.error(fn, 'Dart name collision: ' + fn.name + '; choose distinct aliases')
+            used.add(title(method.lstrip('$')))
+            prefix = '_$' + mod + title(method.lstrip('$'))
             args_class = prefix + 'Args'
             declaration = prefix + 'Declaration'
             params = [(arg, 'positionalOnly') for arg in fn.args.posonlyargs]
             params += [(arg, 'positionalOrKeyword') for arg in fn.args.args]
             params += [(arg, 'keywordOnly') for arg in fn.args.kwonlyargs]
-            fields = [self.identifier(arg.arg, arg) for arg, _ in params]
+            fields = [self.identifier(arg.arg, arg, scope=('args', id(fn))) for arg, _ in params]
             if len(set(fields)) != len(fields):
-                self.error(fn, 'Dart parameter name collision')
+                self.error(fn, 'Dart parameter name collision; choose distinct aliases')
             descriptors = []
             types = []
             lines += [f'final class {args_class} {{',
@@ -437,11 +476,12 @@ class Lowering:
                 product = f'({product}, {typ})'
                 values = [value.replace('value', 'value.$1', 1) for value in values] + ['value.$2']
             entries.append(dict(callback=(method, args_class, callback_result, (fn.name, declaration)),
+                                parameter=self.identifier(fn.name, fn, scope='factory', dollar=True),
                                 signature=signature, product=product, result=result,
                                 unpack=', '.join(values), shape=shape, parameters=descriptors,
                                 is_async=is_async, docs=quote(docs) if docs else 'null'))
         lines += self.emit_scalar_registration(entries, base, self.job['name'], ast.get_docstring(self.tree))
-        return '\n'.join(lines)
+        return self.checked_output('\n'.join(lines))
 
     def emit(self):
         scalar_functions = self.scalar_functions()
@@ -449,7 +489,7 @@ class Lowering:
         if scalar_functions is not None:
             return self.emit_scalars(scalar_functions)
         job = self.job
-        mod = title(job['name'])
+        mod = title(self.identifier(camel(job['name']), self.tree, stem=True, exact=True))
         functions = {}
         for node in self.tree.body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not node.name.startswith('_'):
@@ -491,16 +531,20 @@ class Lowering:
                     if fn.args.posonlyargs: fn.args.posonlyargs.pop(0)
                     else: fn.args.args.pop(0)
                 fn.name = node.name[:1].lower() + node.name[1:] + '_' + ('construct' if original.name == '__init__' else original.name)
+                if fn.name in functions:
+                    self.error(original, f'Dart name collision: {fn.name}; choose distinct class or function names')
                 functions[fn.name] = [fn]
                 member_info[fn.name] = (node, original, kind)
         lines, handlers, groups = [], [], []
         for node in classes:
-            cls = '_$' + mod + title(node.name)
+            cls = '_$' + mod + title(self.identifier(node.name, node, stem=True))
             fields = class_fields[node.name]
-            lines += [f'final class {cls} {{', f'  {cls}(' + ', '.join('this.' + f.target.id for f in fields) + ');']
+            for field in fields:
+                self.identifier(field.target.id, field, scope=('class', id(node)), unique=True)
+            lines += [f'final class {cls} {{', f'  {cls}(' + ', '.join('this.' + self.identifier(f.target.id, f) for f in fields) + ');']
             for field in fields:
                 typ, _ = self.lower(field.annotation)
-                lines += [f'  {typ} {field.target.id};']
+                lines += [f'  {typ} {self.identifier(field.target.id, field)};']
             lines += ['}']
         profiles = json.loads(presentations(self)['declarations.json'])['capabilities']
         used = set()
@@ -520,13 +564,14 @@ class Lowering:
                         self.error(second, 'ambiguous overload predicates: ' + name)
             display_name = (member_info[name][0].name + '.' + member_info[name][1].name
                             if name in member_info else name)
-            method = self.identifier(name, overloads[0])
+            method = self.identifier(name, overloads[0], scope='methods', reserved=FACTORY_LOCALS | {prefix + node.name for prefix in ('host', 'class') for node in classes})
             if method in used: self.error(overloads[0], 'Dart name collision: ' + name)
             used.add(method)
             variants = []
             for index, fn in enumerate(overloads):
                 suffix = str(index + 1) if len(overloads) > 1 else ''
                 handler = method + suffix
+                self.identifier(handler.lstrip('$'), fn, scope='handlers', exact=True)
                 cls = '_$' + mod + title(handler) + 'Args'
                 decoder = '_$decode' + mod + title(handler)
                 self.context = name + '.return'
@@ -540,8 +585,8 @@ class Lowering:
                 params = list(zip(positional, [None]*(len(positional)-len(fn.args.defaults)) + fn.args.defaults)) + list(zip(fn.args.kwonlyargs, fn.args.kw_defaults))
                 packs = [(fn.args.vararg, 'list'), (fn.args.kwarg, 'dict')]
                 pack_args = [a for a, _ in packs if a is not None]
-                fields = [self.identifier(arg.arg, arg) for arg, _ in params] + [self.identifier(a.arg, a) for a in pack_args]
-                if len(set(fields)) != len(fields): self.error(fn, 'Dart parameter name collision')
+                fields = [self.identifier(arg.arg, arg, scope=('args', id(fn))) for arg, _ in params] + [self.identifier(a.arg, a, scope=('args', id(fn))) for a in pack_args]
+                if len(set(fields)) != len(fields): self.error(fn, 'Dart parameter name collision; choose distinct aliases')
                 lines += [f'/// `{ast.unparse(fn).splitlines()[0]}`', f'final class {cls} {{', f'  const {cls}(' + ', '.join('this.' + field for field in fields) + ');']
                 for (arg, default), field in zip(params, fields):
                     self.context = name + '.' + arg.arg
@@ -608,7 +653,7 @@ class Lowering:
                     if arg is None: continue
                     self.context = name + '.' + arg.arg
                     _, decode = self.lower(arg.annotation)
-                    field = self.identifier(arg.arg, arg)
+                    field = self.identifier(arg.arg, arg, reserved=LOCAL_NAMES | {f'{prefix}{i}' for prefix in ('raw', 'value') for i in range(len(params))})
                     if kind == 'list':
                         expr = f'p.skip({len(positional)}).map((item) => {decode("item")}).toList()'
                     else:
@@ -633,9 +678,9 @@ class Lowering:
             receiver = ''
             if info:
                 node, original, kind = info
-                if original.name == '__init__': ret = '_$' + mod + title(node.name)
-                elif kind in ('instance', 'property'): receiver = '_$' + mod + title(node.name) + ' self, '
-                elif kind == 'class': receiver = 'HostClass<_$' + mod + title(node.name) + '> cls, '
+                if original.name == '__init__': ret = '_$' + mod + title(self.identifier(node.name, node, stem=True))
+                elif kind in ('instance', 'property'): receiver = '_$' + mod + title(self.identifier(node.name, node, stem=True)) + ' self, '
+                elif kind == 'class': receiver = 'HostClass<_$' + mod + title(self.identifier(node.name, node, stem=True)) + '> cls, '
             lines += [f'  required {ret} Function({receiver}{cls} args) {handler},']
         lines += ['}) {', '  final state = session ?? BindingSession();']
         if any(original.name != '__init__' and not isinstance(original, ast.AsyncFunctionDef)
@@ -645,6 +690,7 @@ class Lowering:
                       '    return encode(result);', '  }']
         for raw, alias in job.get('aliases', {}).items():
             field = 'alias' + ''.join(c if c.isascii() and c.isalnum() else 'U' + format(ord(c), '04x') for c in title(raw))
+            field = self.identifier(field, self.tree, exact=True)
             if field in self.members:
                 lines += [f'  validateAlias(supplement.{field}, {quote(raw)}, {quote(alias)});']
         if has_values:
@@ -653,7 +699,7 @@ class Lowering:
                 if isinstance(node, ast.AnnAssign) and isinstance(node.value, ast.Constant):
                     lines += [f'  values[{quote(node.target.id)}] = {self.default(node.value, node.target.id)};']
             for node in classes:
-                cls = '_$' + mod + title(node.name)
+                cls = '_$' + mod + title(self.identifier(node.name, node, stem=True))
                 datatype = any(ast.unparse(d) == 'dataclass' for d in node.decorator_list)
                 members = 'null'
                 for field in reversed(class_fields[node.name]):
@@ -684,7 +730,7 @@ class Lowering:
                         lines += [f'      {quote(original.name)}: (p, k) {prefix}=> {invocation(key, original, kind)},']
                 lines += ['    },', '    instance: (fields: {']
                 for field in class_fields[node.name]:
-                    lines += [f'      {quote(field.target.id)}: (self) => {self.encode(field.annotation, "self." + field.target.id)},']
+                    lines += [f'      {quote(field.target.id)}: (self) => {self.encode(field.annotation, "self." + self.identifier(field.target.id, field))},']
                 lines += ['    }, properties: {']
                 for key, (owner, original, kind) in member_info.items():
                     if owner is node and kind == 'property':
@@ -738,7 +784,7 @@ class Lowering:
                 signature = ast.unparse(fn).splitlines()[0]
                 declarations.append(f'  BindingDeclaration({quote(name)}, {quote(signature)}, {quote(ast.get_docstring(fn)) if ast.get_docstring(fn) else "null"}),')
         lines += declarations + ['];']
-        return '\n'.join(lines)
+        return self.checked_output('\n'.join(lines))
 
     def class_exposure(self, node):
         """Read the non-executable exposure declaration from a class body."""
@@ -783,14 +829,6 @@ class Lowering:
             if not value: return 'const ExposurePolicy.none()'
             return 'ExposurePolicy.named([' + ', '.join(quote(name) for name in value) + '])'
         return 'ExposurePolicies(eagerAttrs: ' + member(exposure['eager_attrs']) + ', lazyAttrs: ' + member(exposure['lazy_attrs']) + ', allowedMethods: ' + member(exposure['allowed_methods']) + ')'
-
-
-def exception_constants(names):
-    constants = []
-    for name in names:
-        member = ''.join([camel(name.split('.')[0].lstrip('_')[:1].lower() + name.split('.')[0].lstrip('_')[1:])] + [title(n) for n in name.split('.')[1:]])
-        constants.append(f'  static const {member} = PythonException._({quote(name)});')
-    return constants
 
 
 def presentations(lowering):
@@ -934,7 +972,9 @@ def main():
         paths = [lowering.scalar_functions() is not None for lowering in lowerings]
         if any(paths) and not all(paths):
             raise ValueError(f'{library}: cannot mix scalar and deferred hostgen jobs in one library; split the jobs into separate Dart libraries')
-        files[pathlib.Path(library).with_suffix('.g.dart')] = header + f"part of '{pathlib.Path(library).name}';\n" + '\n'.join(lowering.emit() for lowering in lowerings) + '\n'
+        emitted = '\n'.join(lowering.emit() for lowering in lowerings)
+        lowerings[0].checked_output(emitted)
+        files[pathlib.Path(library).with_suffix('.g.dart')] = header + f"part of '{pathlib.Path(library).name}';\n" + emitted + '\n'
     for job in payload['jobs']:
         lowering = Lowering(job)
         for suffix, content in presentations(lowering).items():

@@ -45,6 +45,8 @@ try:
     spec = importlib.util.spec_from_file_location('hostgen_emit', ROOT.parents[2] / 'lib/src/hostgen/emit.py')
     emitter = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(emitter)
+    from identifier_probe import verify_identifiers
+    verify_identifiers(emitter, ROOT, RUNTIME, run)
     for form in ('functions', 'class'):
         for annotation, dart_type, value in [('int', 'int', '1'),
                 ('None', '()', '()'), ('Any', 'MontyValue', 'const MontyNone()'),
