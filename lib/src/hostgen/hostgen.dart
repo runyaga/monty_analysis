@@ -1,20 +1,16 @@
 import 'dart:convert';
 import 'dart:io';
 
-import '../package_asset.dart';
-import '../workspace_io.dart';
+import 'package:analyzer/file_system/physical_file_system.dart';
 
-import 'manifest.dart';
+import 'freshness.dart';
+import '../workspace_io.dart';
 
 import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
-import 'package:crypto/crypto.dart';
 import 'package:yaml/yaml.dart';
 
-String digest(String path) => sha256
-    .convert(utf8.encode(readWorkspaceFile(path).replaceAll('\r\n', '\n')))
-    .toString();
 Object? plain(Object? value) => switch (value) {
   final YamlMap map => {
     for (final entry in map.entries) '${entry.key}': plain(entry.value),
@@ -105,56 +101,16 @@ String dartLocation(String path, int offset) {
   return '$path:${prefix.split('\n').length}:${offset - prefix.lastIndexOf('\n')}';
 }
 
-String artifactPath(Map<String, Object?> job, String suffix) {
-  final library = '${job['library']}'.replaceFirst(RegExp(r'\.dart$'), '');
-  return 'hostgen/$library/${job['name']}.$suffix';
-}
-
 Future<void> main(List<String> arguments) async {
-  final emitter = await packageAssetFile('lib/src/hostgen/emit.py');
-  final toolInputs = {
-    '@monty_analysis/emit.py': emitter,
-    '@monty_analysis/hostgen.dart': await packageAssetFile(
-      'lib/src/hostgen/hostgen.dart',
-    ),
-    '@monty_analysis/manifest.dart': await packageAssetFile(
-      'lib/src/hostgen/manifest.dart',
-    ),
-    '@monty_analysis/package_asset.dart': await packageAssetFile(
-      'lib/src/package_asset.dart',
-    ),
-    '@monty_analysis/workspace_io.dart': await packageAssetFile(
-      'lib/src/workspace_io.dart',
-    ),
-    '@monty_analysis/pubspec.yaml': await packageAssetFile('pubspec.yaml'),
-    '@monty_analysis/bin/hostgen.dart': await packageAssetFile(
-      'bin/hostgen.dart',
-    ),
-  };
-  const optionalInputs = {'pubspec.lock', 'lib/host_authoring.dart'};
-  final inputs = <String>{'pubspec.yaml', ...optionalInputs};
-  final owners = <String>[];
-  for (final path in workspaceDartFiles(['bin', 'lib'])) {
-    if (readWorkspaceFile(path).contains('@PythonStubs')) owners.add(path);
-  }
-  owners.sort();
+  final assets = await installedToolAssets();
+  final inventory = FreshnessInventory(
+    PhysicalResourceProvider.INSTANCE,
+    Uri.base.toFilePath(),
+    assets,
+  );
+  final owners = inventory.owners;
   if (arguments.contains('--check')) {
-    if (!workspaceFileExists('hostgen.manifest.json')) {
-      stderr.writeln('STALE missing hostgen manifest');
-      exitCode = 1;
-      return;
-    }
-    final stale = staleManifest(
-      readWorkspaceFile('hostgen.manifest.json'),
-      owners: owners,
-      read: (path) {
-        final toolFile = toolInputs[path];
-        if (toolFile != null) {
-          return toolFile.readAsStringSync();
-        }
-        return workspaceFileExists(path) ? readWorkspaceFile(path) : null;
-      },
-    );
+    final stale = inventory.stale();
     for (final path in stale) stderr.writeln('STALE $path');
     exitCode = stale.isEmpty ? 0 : 1;
     if (stale.isEmpty)
@@ -192,12 +148,10 @@ Future<void> main(List<String> arguments) async {
   };
   final jobs = <Map<String, Object?>>[];
   for (final path in owners) {
-    inputs.add(path);
     final unit = parseString(content: readWorkspaceFile(path), path: path).unit;
     for (final declaration in unit.declarations) {
       for (final annotation in declaration.metadata.where(
-        (a) =>
-            a.name.name == 'PythonStubs' || a.name.name == 'PythonStubs.file',
+        isPythonStubsAnnotation,
       )) {
         String name;
         String? source;
@@ -259,7 +213,6 @@ Future<void> main(List<String> arguments) async {
           _ => <String, Object?>{},
         };
         if (stub != null) {
-          inputs.add(stub);
           source = readWorkspaceFile(stub);
         }
         if (source == null)
@@ -296,7 +249,6 @@ Future<void> main(List<String> arguments) async {
     if (entry.value case final Map<String, Object?> options
         when options.containsKey('library')) {
       final stub = '${options['stubs']}';
-      inputs.addAll([stub, '${options['library']}']);
       jobs.add({
         ...options,
         'option_locations': optionLocations(entry.key),
@@ -320,28 +272,10 @@ Future<void> main(List<String> arguments) async {
       });
     }
   }
-  for (final job in jobs) {
-    if (job['supplement'] case final String supplement) inputs.add(supplement);
-    if (job['dependencies'] case final Map<String, Object?> deps)
-      inputs.addAll(deps.values.map((v) => '$v'));
-  }
-  final hashes = {
-    for (final path in inputs.toList()..sort())
-      path: optionalInputs.contains(path) && !workspaceFileExists(path)
-          ? null
-          : digest(path),
-    for (final entry in toolInputs.entries)
-      entry.key: sha256
-          .convert(
-            utf8.encode(
-              entry.value.readAsStringSync().replaceAll('\r\n', '\n'),
-            ),
-          )
-          .toString(),
-  };
+  final hashes = inventory.hashes(inventory.inputs);
   final process = await Process.start(
     Platform.environment['HOSTGEN_PYTHON'] ?? 'python3',
-    ['-c', emitter.readAsStringSync()],
+    ['-c', assets['@monty_analysis/emit.py']!()],
   );
   process.stdin.write(jsonEncode({'jobs': jobs, 'hashes': hashes}));
   await process.stdin.close();
@@ -351,32 +285,14 @@ Future<void> main(List<String> arguments) async {
   ]);
   exitCode = await process.exitCode;
   if (exitCode != 0) return;
-  final outputs = <String>{
-    'hostgen/upstream-divergences.md',
-    for (final job in jobs) ...[
-      artifactPath(job, 'raw.pyi'),
-      artifactPath(job, 'narrowed.pyi'),
-      artifactPath(job, 'bare.pyi'),
-      artifactPath(job, 'declarations.json'),
-      artifactPath(job, 'agreement.json'),
-    ],
-    for (final job in jobs)
-      '${job['library']}'.replaceFirst(RegExp(r'\.dart$'), '.g.dart'),
-  };
   writeWorkspaceFile(
     'hostgen.manifest.json',
-    '${const JsonEncoder.withIndent('  ').convert({
-      'schema': 2,
-      'owners': owners,
-      'declaredNames': (jobs.expand((job) {
-        final artifact = jsonDecode(readWorkspaceFile(artifactPath(job, 'declarations.json')));
-        if (artifact case {'declarations': final List<Object?> declarations}) {
-          return declarations.whereType<Map<String, Object?>>().map((d) => '${d['name']}');
-        }
-        throw const FormatException('Invalid declaration artifact');
-      }).toSet().toList()..sort()),
-      'inputs': hashes,
-      'outputs': {for (final path in outputs.toList()..sort()) path: digest(path)},
-    })}\n',
+    '${const JsonEncoder.withIndent('  ').convert({'schema': 2, 'owners': owners, 'declaredNames': (jobs.expand((job) {
+      final artifact = jsonDecode(readWorkspaceFile(artifactPath(job, 'declarations.json')));
+      if (artifact case {'declarations': final List<Object?> declarations}) {
+        return declarations.whereType<Map<String, Object?>>().map((d) => '${d['name']}');
+      }
+      throw const FormatException('Invalid declaration artifact');
+    }).toSet().toList()..sort()), 'inputs': hashes, 'outputs': inventory.hashes(inventory.outputs)})}\n',
   );
 }

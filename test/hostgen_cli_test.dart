@@ -2,9 +2,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
+import 'package:monty_analysis/src/hostgen/manifest.dart';
 
-void main() {
-  final root = Directory.current.path;
+void main({
+  String? repository,
+  Future<void> Function(Directory, ProcessResult)? verify,
+}) {
+  final root = repository ?? Directory.current.path;
   final config = File('$root/.dart_tool/package_config.json').uri;
   final dart = File('${File(Platform.resolvedExecutable).parent.path}/dart');
   test('scalar module runs without a supplement', () async {
@@ -54,6 +58,7 @@ dart_monty:
         'bin/hostgen.dart',
         'lib/src/hostgen/hostgen.dart',
         'lib/src/hostgen/manifest.dart',
+        'lib/src/hostgen/freshness.dart',
         'lib/src/package_asset.dart',
         'lib/src/workspace_io.dart',
         'lib/src/hostgen/emit.py',
@@ -99,6 +104,11 @@ ${inline ? '' : '      library: lib/sample.dart\n      stubs: stubs/sample.pyi'}
         File('${fixtures.path}/sample.pyi').readAsStringSync(),
       );
       write('stubs/helper.pyi', 'def helper() -> int: ...\n');
+      write(
+        'lib/sample.dart',
+        '${file('lib/sample.dart').readAsStringSync()}\n'
+            '@PythonStubsExtra() const metadata = 1;\n',
+      );
 
       final executable = dart.existsSync()
           ? dart.path
@@ -116,18 +126,25 @@ ${inline ? '' : '      library: lib/sample.dart\n      stubs: stubs/sample.pyi'}
       Future<ProcessResult> run({
         bool check = false,
         bool source = false,
-      }) => Process.run(
-        executable,
-        [
-          '--packages=${file('packages.json').path}',
-          source ? '${tool.path}/bin/hostgen.dart' : file('hostgen.dill').path,
-          if (check) '--check',
-        ],
-        workingDirectory: directory.path,
-        environment: check
-            ? {'PATH': '/no-executables', 'HOSTGEN_PYTHON': '/missing/python'}
-            : null,
-      );
+      }) async {
+        final result = await Process.run(
+          executable,
+          [
+            '--packages=${file('packages.json').path}',
+            source
+                ? '${tool.path}/bin/hostgen.dart'
+                : file('hostgen.dill').path,
+            if (check) '--check',
+          ],
+          workingDirectory: directory.path,
+          environment: check
+              ? {'PATH': '/no-executables', 'HOSTGEN_PYTHON': '/missing/python'}
+              : null,
+        );
+        if (check) await verify?.call(directory, result);
+        return result;
+      }
+
       final generated = await run();
       expect(generated.exitCode, 0, reason: '${generated.stderr}');
       final fresh = await run(check: true, source: true);
@@ -149,6 +166,7 @@ ${inline ? '' : '      library: lib/sample.dart\n      stubs: stubs/sample.pyi'}
         '@monty_analysis/emit.py': 'tool/lib/src/hostgen/emit.py',
         '@monty_analysis/hostgen.dart': 'tool/lib/src/hostgen/hostgen.dart',
         '@monty_analysis/manifest.dart': 'tool/lib/src/hostgen/manifest.dart',
+        '@monty_analysis/freshness.dart': 'tool/lib/src/hostgen/freshness.dart',
         '@monty_analysis/package_asset.dart': 'tool/lib/src/package_asset.dart',
         '@monty_analysis/workspace_io.dart': 'tool/lib/src/workspace_io.dart',
         '@monty_analysis/pubspec.yaml': 'tool/pubspec.yaml',
@@ -183,6 +201,13 @@ ${inline ? '' : '      library: lib/sample.dart\n      stubs: stubs/sample.pyi'}
 
       for (final entry in requiredInputs.entries) {
         await mutate(entry.value, 'inputs ${entry.key}');
+        if (!file(entry.value).existsSync()) continue;
+        final before = file(entry.value).readAsStringSync();
+        write(entry.value, before.replaceAll('\n', '\r\n'));
+        expect((await run(check: true)).exitCode, 0);
+        file(entry.value).deleteSync();
+        expect((await run(check: true)).exitCode, 1);
+        write(entry.value, before);
       }
       for (final path in requiredOutputs) {
         await mutate(path, 'outputs $path');
@@ -193,6 +218,21 @@ ${inline ? '' : '      library: lib/sample.dart\n      stubs: stubs/sample.pyi'}
         expect(missing.stderr, contains('outputs $path'));
         write(path, before);
       }
+      for (final path in ['pubspec.lock', 'lib/host_authoring.dart']) {
+        write(path, '// optional\n');
+        final original = file('hostgen.manifest.json').readAsStringSync();
+        write(
+          'hostgen.manifest.json',
+          jsonEncode({
+            ...manifest,
+            'inputs': {...inputs, path: sourceHash('// optional\n')},
+          }),
+        );
+        expect((await run(check: true)).exitCode, 0);
+        file(path).deleteSync();
+        expect((await run(check: true)).exitCode, 1);
+        write('hostgen.manifest.json', original);
+      }
       final restored = await run(check: true);
       expect(restored.exitCode, 0, reason: '${restored.stderr}');
       write('lib/extra.dart', '@PythonStubs() const extra = "";');
@@ -200,6 +240,53 @@ ${inline ? '' : '      library: lib/sample.dart\n      stubs: stubs/sample.pyi'}
       expect(owner.exitCode, 1);
       expect(owner.stderr, contains('annotated library set'));
       file('lib/extra.dart').deleteSync();
+      final ownerSource = file('lib/sample.dart').readAsStringSync();
+      write('lib/sample.dart', '@PythonStubs() const sample = ""');
+      final syntaxError = await run(check: true);
+      expect(syntaxError.exitCode, 1);
+      expect(syntaxError.stderr, contains('syntax errors in lib/sample.dart'));
+      expect(syntaxError.stderr, isNot(contains('Unhandled exception')));
+      write('lib/sample.dart', ownerSource);
+      file('lib/sample.dart').deleteSync();
+      expect((await run(check: true)).exitCode, 1);
+      write('lib/sample.dart', ownerSource);
+      for (final field in manifest.keys) {
+        write(
+          'hostgen.manifest.json',
+          jsonEncode({...manifest}..remove(field)),
+        );
+        expect((await run(check: true)).exitCode, 1, reason: field);
+        write('hostgen.manifest.json', jsonEncode({...manifest, field: 42}));
+        expect((await run(check: true)).exitCode, 1, reason: field);
+      }
+      for (final group in ['inputs', 'outputs']) {
+        final entries = manifest[group] as Map<String, Object?>;
+        for (final path in entries.keys) {
+          write(
+            'hostgen.manifest.json',
+            jsonEncode({
+              ...manifest,
+              group: {...entries}..remove(path),
+            }),
+          );
+          expect((await run(check: true)).exitCode, 1, reason: path);
+        }
+        for (final path in ['../escape', r'C:\escape', '/absolute']) {
+          write(
+            'hostgen.manifest.json',
+            jsonEncode({
+              ...manifest,
+              group: {...entries, path: 'bad'},
+            }),
+          );
+          expect((await run(check: true)).exitCode, 1);
+        }
+      }
+      write('hostgen.manifest.json', jsonEncode(manifest));
+      final pubspec = file('pubspec.yaml').readAsStringSync();
+      write('pubspec.yaml', 'name: consumer\n');
+      expect((await run(check: true)).exitCode, 1);
+      write('pubspec.yaml', pubspec);
       write('hostgen.manifest.json', '{broken');
       final broken = await run(check: true);
       expect(broken.exitCode, 1);
