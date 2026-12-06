@@ -778,3 +778,34 @@ Acceptance output tails, all exit 0:
 One native checker test skips because its generated native asset is absent.
 Root and plugin dependency resolution supply the packages required by Dart analysis.
 No staging, commit or dart_monty2 edit occurs in this task.
+
+## 2026-12-05 A1 group 4 review fixes
+
+Union defaults prefer an arm with the exact Python value kind, then fall back in declaration order.
+The int/bool default selects HostUnion(1, true). The float/int default selects HostUnion(1, 1).
+Regression cases cover exact kinds, Literal validation, duplicate arms and widening fallback.
+
+Nominal identity resolution expands module import aliases and validates dependencies in one step.
+Imports of left and right through models retain distinct identities and codec IDs.
+Dotted imports require a dependency containing the declared symbol, including when dependencies is empty.
+Regression cases cover plain imports, aliases, dotted modules, missing dependencies and missing symbols.
+
+Union flattening rejects empty arms before flattening removes their structure.
+Regression cases cover empty unions inside binary unions, lists, maps and imported Union aliases.
+Only explicit TypeAlias declarations enter the local alias table.
+Other top-level annotated assignments fail with a source location and repair instructions.
+Regression cases cover module constants, bare annotated names and explicit alias spellings.
+Existing golden comparisons pass without generated changes.
+
+Decision source: dart_monty2/docs/adr/NNNN-host-callable-declarations.md@6a3dd7db7775a54bce009b930b7fede68965f8ff.
+
+Acceptance output tails, all exit 0:
+
+- `python3 -m unittest discover -s test -p 'test*.py'`: `Ran 82 tests in 24.906s`, `OK`.
+- `python3 test/fixtures/runtime_consumer/verify.py`: `PASS: analyzer rejects generated sync callback returning Future<HostOptional<int>> (class)`.
+- `dart --suppress-analytics analyze --fatal-infos`: `Analyzing monty_analysis-a1g4...`, `No issues found!`.
+- `dart --suppress-analytics test`: `00:20 +12 ~1: All tests passed!`.
+
+One native checker test skips because its generated native asset is absent.
+An overlapping consumer run collided with shared temporary files. Both sequential reruns pass.
+The diff contains only emit.py, test_emit.py and this appended LOG.md entry.

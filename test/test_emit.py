@@ -615,7 +615,13 @@ class RecursiveDeclarationTest(unittest.TestCase):
     def test_union_defaults_validate_each_arm(self):
         cases = [('int | str', '"a"', "HostUnion(1, 'a')"),
                  ('Literal[1] | Literal[2]', '2', 'HostUnion(1, 2)'),
-                 ('int | bool', 'True', 'HostUnion(0, 1)'),
+                 ('int | bool', 'True', 'HostUnion(1, true)'),
+                 ('float | int', '1', 'HostUnion(1, 1)'),
+                 ('float | int', 'True', 'HostUnion(0, 1.0)'),
+                 ('int | int', '1', 'HostUnion(0, 1)'),
+                 ('Any | bool', 'True', 'HostUnion(1, true)'),
+                 ('int | Literal[True]', 'True', 'HostUnion(1, true)'),
+                 ('Literal[2] | float', '1', 'HostUnion(1, 1.0)'),
                  ('Optional[int | str]', '"a"', "HostUnion(1, 'a')"),
                  ('int | Any', '(1,)', 'supplement.fValueDefault')]
         for annotation, default, expected in cases:
@@ -636,9 +642,29 @@ class RecursiveDeclarationTest(unittest.TestCase):
             generate('def f() -> Optional[int, str]: ...')
 
     def test_empty_union_fails_at_generation(self):
-        for annotation in ('Union[()]', 'Union[int, Union[()]]', 'Optional[Union[()]]'):
+        for annotation in ('Union[()]', 'Union[int, Union[()]]', 'Optional[Union[()]]',
+                           'int | Union[()]', 'list[int | Union[()]]',
+                           'dict[str, Union[()] | int]', 'int | U[()]'):
             with self.subTest(annotation=annotation), self.assertRaisesRegex(ValueError, 'union must be nonempty.*at least one arm'):
-                generate(f'def f() -> {annotation}: ...')
+                generate(f'from typing import Union as U\ndef f() -> {annotation}: ...')
+
+    def test_top_level_values_are_not_type_aliases(self):
+        for source in ("VERSION: str = '1.0'\ndef f() -> str: ...",
+                       'X: int\ndef f(value: X) -> None: ...',
+                       'X: int = 1\ndef f(value: X) -> None: ...'):
+            with self.subTest(source=source), self.assertRaisesRegex(
+                    ValueError, r'sample.pyi:1:.*top-level annotated values.*Remove.*TypeAlias'):
+                generate(source)
+
+    def test_explicit_type_aliases(self):
+        for imports, marker in (('from typing import TypeAlias', 'TypeAlias'),
+                                ('from typing import TypeAlias as TA', 'TA'),
+                                ('import typing as t', 't.TypeAlias')):
+            with self.subTest(marker=marker):
+                output = generate(f'{imports}\nX: {marker} = int | str\ndef f(value: X) -> X: ...')
+                self.assertIn('final HostUnion value;', output)
+        with self.assertRaisesRegex(ValueError, 'type alias requires a value.*TypeAlias = T'):
+            generate('from typing import TypeAlias\nX: TypeAlias\ndef f(value: X) -> None: ...')
 
     def test_nominal_codec_supplements(self):
         for inline in (True, False):
@@ -706,6 +732,28 @@ class RecursiveDeclarationTest(unittest.TestCase):
             job['dependencies'] = {}
             with self.assertRaisesRegex(ValueError, 'unresolved dependency models.Token'):
                 emit.Lowering(job).emit()
+
+    def test_dotted_nominal_identity_and_dependency(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            dependency = Path(temporary) / 'models.pyi'
+            dependency.write_text('class Token: ...')
+            for module in ('left', 'right', 'models', 'package.models'):
+                for statement, annotation in ((f'import {module} as models', 'models.Token'),
+                                               (f'import {module}', f'{module}.Token')):
+                    job = dict(name='sample', library='sample.dart', source_path='sample.pyi',
+                        source=f'{statement}\ndef f() -> {annotation}: ...', inline=True,
+                        form='functions', codecs={annotation: {'type': 'Token', 'member': 'codec'}},
+                        dependencies={module: str(dependency)})
+                    with self.subTest(module=module, statement=statement):
+                        output = emit.Lowering(job).emit()
+                        self.assertIn(f"HostTypes.nominal<Token, MontyValue>('{module}.Token'", output)
+                        self.assertIn(f"codecId: '{module}.Token'", output)
+                        for dependencies in ({}, {module: str(dependency)}):
+                            dependency.write_text('class Other: ...')
+                            job['dependencies'] = dependencies
+                            with self.assertRaisesRegex(ValueError, f'unresolved dependency {module}.Token'):
+                                emit.Lowering(job).emit()
+                        dependency.write_text('class Token: ...')
 
     def test_union_nominal_goldens(self):
         fixture = Path(__file__).parent / 'fixtures/runtime_consumer'

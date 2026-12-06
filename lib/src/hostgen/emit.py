@@ -92,12 +92,22 @@ class Lowering:
         self.member_origins = {}
         self.union_types = {}
         self.imports = {}
+        self.module_imports = {}
         self.aliases = {}
         for node in self.tree.body:
+            if isinstance(node, ast.Import):
+                for name in node.names:
+                    local = name.asname or name.name.split('.')[0]
+                    self.module_imports[local] = name.name if name.asname else local
             if isinstance(node, ast.ImportFrom):
                 for name in node.names:
                     self.imports[name.asname or name.name] = (node.module, name.name)
-            if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+        for node in self.tree.body:
+            if isinstance(node, ast.AnnAssign):
+                if not self.is_type_alias(node):
+                    self.error(node, 'top-level annotated values are unsupported. Remove the value from the contract or declare a type alias with TypeAlias')
+                if node.value is None:
+                    self.error(node, 'type alias requires a value. Use Name: TypeAlias = T')
                 self.aliases[node.target.id] = node.value
         self.codecs = job.get('codecs', {})
         for annotation, policy in self.codecs.items():
@@ -181,6 +191,18 @@ class Lowering:
                 self.identifier(match[1], self.tree, scope=scope, exact=True, generated=True, unique=True)
         return output
 
+    def is_type_alias(self, node):
+        if not isinstance(node, ast.AnnAssign) or not isinstance(node.target, ast.Name):
+            return False
+        marker = ast.unparse(node.annotation)
+        if isinstance(node.annotation, ast.Name) and node.annotation.id in self.imports:
+            module, name = self.imports[node.annotation.id]
+            marker = module + '.' + name
+        if isinstance(node.annotation, ast.Attribute) and isinstance(node.annotation.value, ast.Name):
+            module = self.module_imports.get(node.annotation.value.id, node.annotation.value.id)
+            marker = module + '.' + node.annotation.attr
+        return marker in ('TypeAlias', 'typing.TypeAlias', 'typing_extensions.TypeAlias')
+
     def resolve(self, annotation):
         # Expand module-local aliases. Imports remain qualified, never silently Any.
         if isinstance(annotation, ast.Name) and annotation.id in self.aliases:
@@ -193,7 +215,7 @@ class Lowering:
             if path:
                 dependency = ast.parse(pathlib.Path(path).read_text())
                 for node in dependency.body:
-                    if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == name:
+                    if self.is_type_alias(node) and node.target.id == name and node.value is not None:
                         return node.value
         return annotation
 
@@ -232,17 +254,7 @@ class Lowering:
             policy = self.codecs[text]
             typ = policy['type']
             member = self.member(policy['member'], f'BindingCodec<{typ}>')
-            # Resolve referenced dependency names to actual declarations.
-            for node in ast.walk(annotation):
-                if isinstance(node, ast.Name) and node.id in self.imports:
-                    module, name = self.imports[node.id]
-                    if module not in ('typing', 'collections.abc'):
-                        path = self.job.get('dependencies', {}).get(module)
-                        if path is None:
-                            self.error(node, f'unresolved dependency {module}.{name}')
-                        dependency = ast.parse(pathlib.Path(path).read_text())
-                        if not any(getattr(n, 'name', None) == name for n in dependency.body):
-                            self.error(node, f'unresolved dependency {module}.{name}')
+            self.nominal_name(annotation)
             return typ, lambda value: f'{member}.decode({value})'
         if text == 'int':
             typ, member = self.integer_policy()
@@ -394,13 +406,21 @@ class Lowering:
     def nominal_name(self, annotation):
         """Keep imported identities qualified and local identities under their module."""
         text = ast.unparse(annotation)
+        imported = False
         if isinstance(annotation, ast.Name) and annotation.id in self.imports:
             module, name = self.imports[annotation.id]
+            text = module + '.' + name
+            imported = True
+        elif isinstance(annotation, ast.Attribute):
+            root, *parts = text.split('.')
+            text = '.'.join([self.module_imports.get(root, root), *parts])
+            module, name = text.rsplit('.', 1)
+            imported = True
+        if imported:
             path = self.job.get('dependencies', {}).get(module)
             if path is None or not any(getattr(node, 'name', None) == name
                                        for node in ast.parse(pathlib.Path(path).read_text()).body):
                 self.error(annotation, f'unresolved dependency {module}.{name}')
-            text = module + '.' + name
         elif '.' not in text:
             text = self.job['name'] + '.' + text
         if not all(part.isidentifier() and not keyword.iskeyword(part) for part in text.split('.')):
@@ -486,6 +506,8 @@ class Lowering:
                 name = ast.unparse(self.resolve(node.value)).removeprefix('typing.')
                 items = list(node.slice.elts) if isinstance(node.slice, ast.Tuple) else [node.slice]
                 if name == 'Union':
+                    if not items:
+                        self.error(node, 'union must be nonempty. Declare at least one arm')
                     return [arm for item in items for arm in union_arms(item)]
                 if name == 'Optional' and len(items) == 1:
                     return union_arms(items[0]) + [ast.Constant(value=None)]
@@ -591,8 +613,18 @@ class Lowering:
                 self.validate_default(node, item, child, typ)
 
     def union_default_arm(self, node, value, children):
-        """Select the first arm whose full default validation succeeds."""
-        for index, child in enumerate(children):
+        """Prefer exact Python kinds, then validate arms in declaration order."""
+        def exact_kind(child):
+            shape, parts = self.type_parts(child)
+            if shape == 'nullable':
+                return value is None or exact_kind(parts[0])
+            if shape == 'Literal':
+                return type(value) is type(ast.literal_eval(parts[0]))
+            return shape == {type(None): 'None', bool: 'bool', int: 'int',
+                             float: 'float', str: 'str', bytes: 'bytes',
+                             list: 'list', set: 'set', dict: 'dict', tuple: 'tuple'}.get(type(value))
+        ordered = sorted(enumerate(children), key=lambda item: not exact_kind(item[1]))
+        for index, child in ordered:
             try:
                 self.validate_default(node, value, child, self.descriptor(child)[0])
             except ValueError:
