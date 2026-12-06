@@ -2,6 +2,7 @@
 import ast
 import json
 import keyword
+import math
 import pathlib
 import re
 import shutil
@@ -29,6 +30,8 @@ KEYWORDS = set('abstract as assert async augment await base break case catch cla
 
 OBJECT_MEMBERS = {'toString', 'hashCode', 'runtimeType', 'noSuchMethod'}
 CORE_ANNOTATIONS = {'override', 'deprecated', 'pragma'}
+# Match MontyInt's inclusive exact range across Dart backends.
+PORTABLE_INT_LIMIT = 1 << 53
 # Dollar escapes separate Python names from types and generator-owned locals.
 FACTORY_LOCALS = set('supplement session state values functions p k self cls generatedFunctions bindingError invokeHandler invokeAsyncHandler coroutine validateAlias tryBind bindingValueIdentities'.split())
 LOCAL_NAMES = FACTORY_LOCALS | set('args value key item entry raw positionalKeywords keywordCount'.split())
@@ -327,7 +330,7 @@ class Lowering:
         self.error(node, 'unsupported default recipe')
 
     def scalar_descriptor(self, annotation):
-        """Map the first surface group's canonical Dart representations."""
+        """Map scalar annotations to canonical runtime representations."""
         if annotation is None:
             return None
         text = ast.unparse(self.resolve(annotation))
@@ -346,7 +349,7 @@ class Lowering:
         }.get(text)
 
     def scalar_functions(self):
-        """Select complete jobs within the required scalar function surface."""
+        """Select complete jobs within the scalar function surface."""
         functions = []
         names = set()
         for node in self.tree.body:
@@ -361,10 +364,7 @@ class Lowering:
             if node.name in names or node.decorator_list:
                 return None
             names.add(node.name)
-            args = node.args
-            if args.defaults or any(d is not None for d in args.kw_defaults) or args.vararg or args.kwarg:
-                return None
-            for arg in args.posonlyargs + args.args + args.kwonlyargs:
+            for arg, _, _ in self.scalar_parameters(node):
                 if not self.is_scalar_annotation(arg.annotation):
                     return None
             if not self.is_scalar_annotation(node.returns):
@@ -380,6 +380,93 @@ class Lowering:
         return annotation is not None and ast.unparse(self.resolve(annotation)) in (
             'int', 'str', 'bool', 'float', 'bytes', 'None', 'Any', 'object')
 
+    def scalar_parameters(self, fn):
+        positional = fn.args.posonlyargs + fn.args.args
+        defaults = [None] * (len(positional) - len(fn.args.defaults)) + fn.args.defaults
+        params = [(arg, default, 'positionalOnly' if arg in fn.args.posonlyargs else 'positionalOrKeyword')
+                  for arg, default in zip(positional, defaults)]
+        if fn.args.vararg:
+            params.append((fn.args.vararg, None, 'varArgs'))
+        params += [(arg, default, 'keywordOnly') for arg, default in zip(fn.args.kwonlyargs, fn.args.kw_defaults)]
+        if fn.args.kwarg:
+            params.append((fn.args.kwarg, None, 'varKeywords'))
+        return params
+
+    def scalar_default(self, node, typ):
+        """Keep recipe identity in typed supplements and literals in declaration data."""
+        try:
+            value = ast.literal_eval(node)
+        except (ValueError, TypeError, SyntaxError):
+            self.error(node, 'default must be a literal or ellipsis')
+        compatible_types = {
+            '()': (type(None),), 'bool': (bool,), 'int': (int, bool),
+            'BigInt': (int, bool), 'double': (int, float, bool),
+            'String': (str,), 'Uint8List': (bytes,),
+        }
+        if value is not Ellipsis and typ != 'MontyValue' and type(value) not in compatible_types.get(typ, ()):
+            self.error(node, f'default does not match {typ}; use a compatible literal or change the parameter annotation')
+        def needs_recipe(item):
+            return item is Ellipsis or isinstance(item, (list, dict, set)) or (
+                isinstance(item, tuple) and any(needs_recipe(child) for child in item))
+        if needs_recipe(value):
+            owner, parameter = self.context.split('.')
+            owner = self.identifier(owner, node, stem=True)
+            parameter = self.identifier(parameter, node, stem=True)
+            name = camel(owner + '_' + parameter) + 'Default'
+            return self.member(name, f'HostDefault<{typ}>', ('default', self.context))
+        expression = None
+        if typ == 'MontyValue':
+            expression = self.tagged_default(node, value)
+        elif typ == '()' and value is None:
+            expression = '()'
+        elif typ == 'bool' and type(value) is bool:
+            expression = str(value).lower()
+        elif typ in ('int', 'BigInt') and type(value) in (int, bool):
+            value = int(value)
+            if typ == 'int':
+                if abs(value) > PORTABLE_INT_LIMIT:
+                    self.error(node, 'int default exceeds portable range. Use BigInt')
+                expression = str(value)
+            else:
+                expression = f'BigInt.parse({quote(str(value))})'
+        elif typ == 'double' and type(value) in (int, float, bool):
+            try:
+                number = float(value)
+            except OverflowError:
+                self.error(node, 'float default must be finite')
+            expression = self.float_default(number)
+        elif typ == 'String' and type(value) is str:
+            expression = quote(value)
+        elif typ == 'Uint8List' and type(value) is bytes:
+            expression = 'Uint8List.fromList([' + ', '.join(map(str, value)) + '])'
+        if expression is None:
+            self.error(node, f'default does not match {typ}')
+        return f'HostDefault<{typ}>.value({expression})'
+
+    def float_default(self, value):
+        if math.isinf(value):
+            return 'double.negativeInfinity' if value < 0 else 'double.infinity'
+        return repr(value)
+
+    def tagged_default(self, node, value):
+        if value is None:
+            return 'const MontyNone()'
+        if type(value) is bool:
+            return f'const MontyBool({str(value).lower()})'
+        if type(value) is int:
+            if abs(value) <= PORTABLE_INT_LIMIT:
+                return f'const MontyInt({value})'
+            return f'MontyBigInt(BigInt.parse({quote(str(value))}))'
+        if type(value) is float:
+            return f'const MontyFloat({self.float_default(value)})'
+        if type(value) is str:
+            return f'const MontyString({quote(value)})'
+        if type(value) is bytes:
+            return 'MontyBytes([' + ', '.join(map(str, value)) + '])'
+        if type(value) is tuple:
+            return 'MontyTuple([' + ', '.join(self.tagged_default(node, item) for item in value) + '])'
+        self.error(node, 'unsupported tagged default')
+
     def emit_scalar_registration(self, entries, base, module_name, module_docs):
         """Keep the pending H5 registration boundary in one emitter method."""
         job = self.job
@@ -389,14 +476,25 @@ class Lowering:
                  '  HostCallableShape get shape;', '}']
         for entry in entries:
             method, args, result, declaration = entry['callback']
+            signature_type = f'HostSignature<{entry["product"]}, {entry["result"]}>'
+            if entry['has_recipe']:
+                constructor = f'  {declaration[1]}(this.callback, _${title(job["name"])}Supplement supplement) : signature = {entry["signature"]}(supplement);'
+                shape = f'HostCallableShape(parameters: signature.shape.parameters, result: signature.shape.result, isAsync: {str(entry["is_async"]).lower()})'
+                signature_member = f'  final {signature_type} signature;'
+                shape_member = f'  late final HostCallableShape shape = {shape};'
+            else:
+                constructor = f'  const {declaration[1]}(this.callback);'
+                shape = entry['shape']
+                signature_member = f'  {signature_type} get signature => {entry["signature"]};'
+                shape_member = f'  HostCallableShape get shape => {shape};'
             lines += [f'final class {declaration[1]} implements {base} {{',
-                      f'  const {declaration[1]}(this.callback);',
+                      constructor,
                       '  @override', f'  String get name => {quote(declaration[0])};',
                       '  @override', f'  String? get docs => {entry["docs"]};',
-                      '  @override', f'  HostCallableShape get shape => {entry["shape"]};',
+                      '  @override', shape_member,
                       f'  final {result} Function({args} args) callback;',
                       f'  {result} call({args} args) => callback(args);',
-                      f'  HostSignature<{entry["product"]}, {entry["result"]}> get signature => {entry["signature"]};',
+                      signature_member,
                       f'  {args} arguments({entry["product"]} value) => {args}({entry["unpack"]});', '}']
         if not job['inline']:
             module = '_$' + title(module_name) + 'ModuleDeclarations'
@@ -406,6 +504,8 @@ class Lowering:
                       f'  final Map<String, {base}> functions;', '}']
         return_type = f'Map<String, {base}>' if job['inline'] else module
         lines.append(f'{return_type} {factory}(' + ('{' if entries else ') {'))
+        if any(entry['has_recipe'] for entry in entries):
+            lines.append(f'  required _${title(job["name"])}Supplement supplement,')
         for entry in entries:
             method, args, result, declaration = entry['callback']
             lines.append(f'  required {result} Function({args} args) {entry["parameter"]},')
@@ -414,7 +514,8 @@ class Lowering:
         lines.append('  return ' + ('' if job['inline'] else module + '(') + 'Map.unmodifiable({')
         for entry in entries:
             method, args, result, declaration = entry['callback']
-            lines.append(f'    {quote(declaration[0])}: {declaration[1]}({entry["parameter"]}),')
+            suffix = ', supplement' if entry['has_recipe'] else ''
+            lines.append(f'    {quote(declaration[0])}: {declaration[1]}({entry["parameter"]}{suffix}),')
         lines += ['  });' if job['inline'] else '  }));', '}']
         if job['form'] == 'class':
             lines.append(f'abstract interface class _${title(job["name"])}Host {{')
@@ -439,22 +540,32 @@ class Lowering:
             prefix = '_$' + mod + title(method.lstrip('$'))
             args_class = prefix + 'Args'
             declaration = prefix + 'Declaration'
-            params = [(arg, 'positionalOnly') for arg in fn.args.posonlyargs]
-            params += [(arg, 'positionalOrKeyword') for arg in fn.args.args]
-            params += [(arg, 'keywordOnly') for arg in fn.args.kwonlyargs]
-            fields = [self.identifier(arg.arg, arg, scope=('args', id(fn))) for arg, _ in params]
+            params = self.scalar_parameters(fn)
+            fields = [self.identifier(arg.arg, arg, scope=('args', id(fn))) for arg, _, _ in params]
+            has_recipe = False
             if len(set(fields)) != len(fields):
                 self.error(fn, 'Dart parameter name collision; choose distinct aliases')
             descriptors = []
+            builders = []
             types = []
             lines += [f'final class {args_class} {{',
                       f'  const {args_class}(' + ', '.join('this.' + f for f in fields) + ');']
-            for (arg, kind), field in zip(params, fields):
+            for (arg, default, kind), field in zip(params, fields):
                 self.context = fn.name + '.' + arg.arg
                 typ, descriptor = self.scalar_descriptor(arg.annotation)
-                types.append(typ)
-                lines.append(f'  final {typ} {field};')
-                descriptors.append(f'const HostParameter<{typ}>.{kind}({quote(arg.arg)}, {descriptor})')
+                field_type = f'List<{typ}>' if kind == 'varArgs' else f'Map<String, {typ}>' if kind == 'varKeywords' else typ
+                types.append(field_type)
+                lines.append(f'  final {field_type} {field};')
+                marker = self.scalar_default(default, typ) if default is not None else None
+                has_recipe |= marker is not None and marker.startswith('supplement.')
+                suffix = f', defaultValue: {marker}' if marker else ''
+                const = '' if marker else 'const '
+                descriptors.append(f'{const}HostParameter<{typ}>.{kind}({quote(arg.arg)}, {descriptor}{suffix})')
+                if kind in ('varArgs', 'varKeywords'):
+                    builders.append(f'{kind}({quote(arg.arg)}, {descriptor})')
+                else:
+                    operation = 'and' if builders else 'parameter'
+                    builders.append(f'{operation}({descriptors[-1]})')
             lines.append('}')
             self.context = fn.name + '.return'
             result, descriptor = self.scalar_descriptor(fn.returns)
@@ -463,24 +574,39 @@ class Lowering:
             docs = ast.get_docstring(fn)
             shape = prefix + 'Shape'
             signature = prefix + 'Signature'
-            builder = ('HostSignature.parameter(' + descriptors[0] + ')' if descriptors else 'HostSignature.empty()')
-            for parameter in descriptors[1:]:
-                builder += '.and(' + parameter + ')'
-            lines += [f'final {signature} = {builder}.returns({descriptor});']
-            lines += [f'final {shape} = HostCallableShape(',
-                      f'  parameters: {signature}.shape.parameters,',
-                      f'  result: {signature}.shape.result,',
-                      f'  isAsync: {str(is_async).lower()},', ');']
             product = types[0] if types else '()'
             values = ['value'] if types else []
             for typ in types[1:]:
                 product = f'({product}, {typ})'
                 values = [value.replace('value', 'value.$1', 1) for value in values] + ['value.$2']
+            builder = 'HostSignature.' + ('.'.join(builders) if builders else 'empty()')
+            supplement = '_$' + mod + 'Supplement'
+            signature_head = f'HostSignature<{product}, {result}> {signature}({supplement} supplement) =>' if has_recipe else f'final {signature} ='
+            lines += [f'{signature_head} {builder}.returns({descriptor});']
+            if has_recipe:
+                lines += [f'HostCallableShape {shape}({supplement} supplement) {{',
+                          f'  final signature = {signature}(supplement);',
+                          '  return HostCallableShape(',
+                          '    parameters: signature.shape.parameters,',
+                          '    result: signature.shape.result,',
+                          f'    isAsync: {str(is_async).lower()},', '  );', '}']
+            else:
+                lines += [f'final {shape} = HostCallableShape(',
+                          f'  parameters: {signature}.shape.parameters,',
+                          f'  result: {signature}.shape.result,',
+                          f'  isAsync: {str(is_async).lower()},', ');']
             entries.append(dict(callback=(method, args_class, callback_result, (fn.name, declaration)),
                                 parameter=self.identifier(fn.name, fn, scope='factory', dollar=True),
                                 signature=signature, product=product, result=result,
                                 unpack=', '.join(values), shape=shape, parameters=descriptors,
-                                is_async=is_async, docs=quote(docs) if docs else 'null'))
+                                has_recipe=has_recipe, is_async=is_async, docs=quote(docs) if docs else 'null'))
+        recipe_members = {name: typ for name, typ in self.members.items() if typ.startswith('HostDefault<')}
+        if recipe_members:
+            supplement = '_$' + mod + 'Supplement'
+            lines += [f'final class {supplement} {{',
+                      f'  const {supplement}({{' + ', '.join('required this.' + name for name in recipe_members) + '});']
+            lines += [f'  final {typ} {name};' for name, typ in recipe_members.items()]
+            lines.append('}')
         lines += self.emit_scalar_registration(entries, base, self.job['name'], ast.get_docstring(self.tree))
         return self.checked_output('\n'.join(lines))
 
@@ -654,7 +780,7 @@ class Lowering:
                     if arg is None: continue
                     self.context = name + '.' + arg.arg
                     _, decode = self.lower(arg.annotation)
-                    field = self.identifier(arg.arg, arg, reserved=LOCAL_NAMES | {f'{prefix}{i}' for prefix in ('raw', 'value') for i in range(len(params))})
+                    field = self.identifier(arg.arg, arg, scope=('variadic locals', id(fn)), dollar=True)
                     if kind == 'list':
                         expr = f'p.skip({len(positional)}).map((item) => {decode("item")}).toList()'
                     else:

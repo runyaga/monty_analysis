@@ -4,6 +4,8 @@ import 'package:dart_monty/dart_monty.dart';
 
 part 'surface.g.dart';
 part 'module.g.dart';
+part 'defaults.g.dart';
+part 'defaults_module.g.dart';
 
 void check(bool condition, String message) {
   if (!condition) throw StateError(message);
@@ -18,7 +20,197 @@ void rejects(void Function() action, String message) {
   throw StateError(message);
 }
 
+Future<void> checkDefaults() async {
+  final values = _$DefaultsValuesShape.parameters;
+  check(values[0].defaultValue!.value == -2, 'positional-only default');
+  check(values[1].defaultValue!.value == r'cost $5', 'escaped string default');
+  check(values[2].defaultValue!.value == true, 'bool default');
+  check((values[3].defaultValue!.value as double).isNegative, 'negative zero');
+  final bytes = values[4].defaultValue!.value as Uint8List;
+  check(bytes.length == 2 && bytes[1] == 255, 'canonical bytes default');
+  check(values[5].defaultValue!.value == (), 'explicit None default');
+  check(values[6].defaultValue!.value is MontyTuple, 'tagged tuple default');
+  check(!values[0].defaultValue!.isRecipe, 'value marker');
+  check(values[0].defaultValue!.id == null, 'value has no recipe identity');
+  var calls = 0;
+  final recipe = HostDefault<int>.recipe(
+    id: 'consumer.recipes.value',
+    version: 7,
+    create: () {
+      calls++;
+      return 42;
+    },
+  );
+  final tagged = HostDefault<MontyValue>.recipe(
+    id: 'consumer.recipes.tagged',
+    version: 1,
+    create: () {
+      calls++;
+      return MontyList([]);
+    },
+  );
+  final supplement = _$DefaultsSupplement(
+    recipesValueDefault: recipe,
+    recipesTaggedDefault: tagged,
+  );
+  final free = _$defaultsFunctions(
+    supplement: supplement,
+    $big: (args) => args.value,
+    $tags: (args) => (),
+    $values: (args) => args.count,
+    $recipes: (args) => args.value,
+    $collect: (args) => args.first + args.items.length + args.options.length,
+    $later: (args) async => args.items.first,
+  );
+  final module = _$defaults_moduleModule(
+    supplement: _$DefaultsModuleSupplement(
+      recipesValueDefault: recipe,
+      recipesTaggedDefault: tagged,
+    ),
+    $big: (args) => args.value,
+    $tags: (args) => (),
+    $values: (args) => args.count,
+    $recipes: (args) => args.value,
+    $collect: (args) => args.first + args.items.length + args.options.length,
+    $later: (args) async => args.items.first,
+  );
+  final shape = free['recipes']!.shape;
+  check(identical(shape.parameters[0].defaultValue, recipe), 'recipe identity');
+  check(
+    recipe.id == 'consumer.recipes.value' && recipe.version == 7,
+    'recipe metadata',
+  );
+  check(
+    identical(
+      _$DefaultsRecipesShape(supplement).parameters[1].defaultValue,
+      tagged,
+    ),
+    'handler-free recipe shape',
+  );
+  check(calls == 0, 'declarations leave recipes unevaluated');
+  check(
+    identical(
+      _$DefaultsModuleRecipesShape(
+        _$DefaultsModuleSupplement(
+          recipesValueDefault: recipe,
+          recipesTaggedDefault: tagged,
+        ),
+      ).parameters[0].defaultValue,
+      recipe,
+    ),
+    'module recipe shape',
+  );
+  final recipes = free['recipes']! as _$DefaultsRecipesDeclaration;
+  check(
+    identical(recipes.signature.shape.parameters[0].defaultValue, recipe),
+    'signature recipe identity',
+  );
+  check(identical(recipes.shape, recipes.shape), 'cached recipe shape');
+  check(
+    recipes.arguments((42, const MontyNone())).value == 42,
+    'recipe product adapter',
+  );
+  final collect = free['collect']! as _$DefaultsCollectDeclaration;
+  final collected = collect.arguments((
+    (((3, [1, 2]), true), 'ok'),
+    {'a': 'b'},
+  ));
+  check(collect(collected) == 6, 'variadic product adapter');
+  final moduleCollect =
+      module.functions['collect']! as _$DefaultsModuleCollectDeclaration;
+  check(
+    moduleCollect(
+          moduleCollect.arguments(((((3, [1, 2]), true), 'ok'), {'a': 'b'})),
+        ) ==
+        6,
+    'module variadic product adapter',
+  );
+  final params = collect.shape.parameters;
+  final kinds = [
+    HostParameterKind.positionalOnly,
+    HostParameterKind.varArgs,
+    HostParameterKind.keywordOnly,
+    HostParameterKind.keywordOnly,
+    HostParameterKind.varKeywords,
+  ];
+  for (var i = 0; i < kinds.length; i++) {
+    check(params[i].kind == kinds[i], 'variadic order $i');
+  }
+  check(
+    identical(params[1].type, HostTypes.intValue),
+    'args element descriptor',
+  );
+  check(
+    identical(params[4].type, HostTypes.string),
+    'kwargs element descriptor',
+  );
+  check(
+    params[1].defaultValue == null && params[4].defaultValue == null,
+    'variadics have no defaults',
+  );
+  check(params[2].defaultValue == null, 'required keyword after default');
+  check(
+    collect(const _$DefaultsCollectArgs(3, [1, 2], true, 'ok', {'a': 'b'})) ==
+        6,
+    'variadic callback fields',
+  );
+  final later = free['later']! as _$DefaultsLaterDeclaration;
+  check(
+    (await later(
+          _$DefaultsLaterArgs(
+            [
+              Uint8List.fromList([9]),
+            ],
+            {'a': 1},
+          ),
+        )).single ==
+        9,
+    'async variadics',
+  );
+  for (final name in free.keys) {
+    final left = free[name]!.shape;
+    final right = module.functions[name]!.shape;
+    check(
+      left.parameters.length == right.parameters.length,
+      'module defaults $name',
+    );
+    for (var i = 0; i < left.parameters.length; i++) {
+      check(
+        left.parameters[i].kind == right.parameters[i].kind,
+        'module kind $name $i',
+      );
+      check(
+        identical(left.parameters[i].type, right.parameters[i].type),
+        'module type $name $i',
+      );
+      check(
+        left.parameters[i].defaultValue?.isRecipe ==
+            right.parameters[i].defaultValue?.isRecipe,
+        'module marker $name $i',
+      );
+    }
+  }
+  final big = free['big']! as _$DefaultsBigDeclaration;
+  final huge = BigInt.parse('123456789012345678901234567890');
+  check(
+    big.shape.parameters[0].defaultValue!.value == huge,
+    'BigInt value default',
+  );
+  check(
+    identical(big.shape.parameters[1].type, HostTypes.bigInt),
+    'BigInt variadic descriptor',
+  );
+  check(big(_$DefaultsBigArgs(huge, [BigInt.one])) == huge, 'BigInt callback');
+  final tags = free['tags']!.shape.parameters;
+  check(tags[0].defaultValue!.value is MontyBytes, 'tagged bytes');
+  check(tags[1].defaultValue!.value is MontyBigInt, 'tagged BigInt');
+  check(tags[2].defaultValue!.value == const MontyBool(false), 'tagged bool');
+  check(tags[3].defaultValue!.value == const MontyFloat(1.5), 'tagged float');
+  print('PASS: defaults, recipe identity, and variadics');
+}
+
 Future<void> main() async {
+  await checkDefaults();
   check(_$SurfaceGreetShape.parameters.length == 3, 'handler-free shape');
   final declarations = _$surfaceFunctions(
     $greet: (args) => '${args.firstName}:${args.count}:${args.loud}',
