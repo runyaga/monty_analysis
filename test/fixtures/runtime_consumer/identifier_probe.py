@@ -25,6 +25,7 @@ def verify_identifiers(emitter, root, runtime, run):
         'runtime_type', 'hash_code', 'no_such_method', 'to_string',
         'prefix', 'prefix_value', 'prefixValue', 'Prefix', 'value', 'Value',
         'args', 'callback', 'shape', 'signature', 'functions', 'supplement',
+        'override', 'deprecated', 'pragma',
     })
     names = sorted({name + '_' if keyword.iskeyword(name) else name for name in names})
     aliases, used, functions = {}, set(), []
@@ -51,10 +52,36 @@ def verify_identifiers(emitter, root, runtime, run):
                 # Referencing each private declaration keeps fatal unused infos meaningful.
                 symbols = re.findall(r'^(?:abstract interface class|final class|final) ([\w$]+)', generated, re.M)
                 factory = '_$identifiers' + ('Functions' if inline else 'Module')
+                implementation = ''
+                if form == 'class':
+                    methods = re.search(r'abstract interface class _\$IdentifiersHost \{\n(.*?)\n\}', generated, re.S).group(1)
+                    implementation = 'final class IdentifierHost implements _$IdentifiersHost {\n' + ''.join(
+                        "  @override\n  @deprecated\n  @pragma('vm:prefer-inline')\n" + line.rstrip(';') + " => '';\n"
+                        for line in methods.splitlines()) + '}\n'
                 probe.write_text("import 'dart:typed_data';\nimport 'package:dart_monty/dart_monty.dart';\n" +
-                                 generated + '\nvoid main() { print([' + ', '.join(symbols + [factory]) + ']); }\n')
+                                 generated + '\n' + implementation + '\nvoid main() { print([' + ', '.join(symbols + [factory]) + ']); }\n')
                 run('dart', 'analyze', '--fatal-infos', str(probe))
                 print(f'PASS: {len(names)} identifier names ({form}, inline={inline})')
+        for inline in (True, False):
+            for form in ('functions', 'class'):
+                job = dict(name='identifiers', library='identifier_probe.dart',
+                           source='class café:\n    raw: bytes\n',
+                           source_path=str(stub), inline=inline, form=form,
+                           aliases={'café': 'cafe'})
+                generated = emitter.Lowering(job).emit()
+                if "values['café']" not in generated or "HostClass<_$IdentifiersCafe>('café'" not in generated:
+                    raise AssertionError('Missing Python class name: café')
+                # The runtime lacks deferred metadata APIs, so analyze the class locals in isolation.
+                declaration = re.search(r'final class _\$IdentifiersCafe \{.*?\n\}', generated, re.S).group(0)
+                class_locals = re.search(r'  late final HostClass<.*?bindingValueIdentities\[.*?;', generated, re.S).group(0)
+                class_locals = '\n'.join(line.split(', declaration:', 1)[0] + ','
+                                   if ', declaration:' in line else line
+                                   for line in class_locals.splitlines())
+                probe.write_text("import 'package:dart_monty/dart_monty.dart';\n" +
+                                 declaration + '\nvoid main() {\n  final values = <String, MontyValue>{};\n' +
+                                 '  final bindingValueIdentities = <MontyValue, String>{};\n' + class_locals + '\n}\n')
+                run('dart', 'analyze', '--fatal-infos', str(probe))
+                print(f'PASS: aliased non-ASCII deferred class ({form}, inline={inline})')
     finally:
         probe.unlink(missing_ok=True)
         stub.unlink(missing_ok=True)

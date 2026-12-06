@@ -568,3 +568,30 @@ Commands and output tails:
 - `git diff --check`: exit 0, no output.
 
 No commit. No dart_monty2 edits.
+
+## A1 group 1 deferred and annotation identifiers (2026-12-05)
+
+Deferred host and class locals use the identifier helper's ASCII alias.
+Class-form methods escape override, deprecated, and pragma with $.
+Python descriptors retain their source names.
+
+The identifier probe covers 571 scalar names and concrete interface implementations with all three core annotations.
+The deferred probe covers an aliased café class in both forms and factory modes.
+The current runtime lacks deferred metadata APIs.
+The deferred probe analyzes generated class locals in isolation and omits unsupported metadata.
+
+Commands and output tails:
+
+- `python3 -m unittest discover -s test -p 'test*.py'`: exit 0.
+  Tail: `Ran 34 tests in 11.002s`, `OK`.
+- `python3 test/fixtures/runtime_consumer/verify.py`: exit 0.
+  Tail: `PASS: analyzer rejects generated sync callback returning Future<BigInt> (class)`.
+  Output includes four `PASS: aliased non-ASCII deferred class` cases.
+- `dart --suppress-analytics analyze --fatal-infos`: exit 0.
+  Tail: `Analyzing monty_analysis-a1...`, `No issues found!`.
+- `dart --suppress-analytics test`: exit 0.
+  Tail: `00:19 +12 ~1: All tests passed!`.
+  The native checker test skips because its native asset is absent.
+- `git diff --check`: exit 0, no output.
+
+No commit. No dart_monty2 edits.

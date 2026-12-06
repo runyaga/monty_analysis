@@ -28,6 +28,7 @@ def quote(value):
 KEYWORDS = set('abstract as assert async augment await base break case catch class const continue covariant default deferred do dynamic else enum export extends extension external factory false final finally for Function get hide if implements import in inout interface is late library mixin native new null of on operator out part patch required rethrow return sealed set show source static super switch sync this throw true try type typedef var void when while with yield'.split())
 
 OBJECT_MEMBERS = {'toString', 'hashCode', 'runtimeType', 'noSuchMethod'}
+CORE_ANNOTATIONS = {'override', 'deprecated', 'pragma'}
 # Dollar escapes separate Python names from types and generator-owned locals.
 FACTORY_LOCALS = set('supplement session state values functions p k self cls generatedFunctions bindingError invokeHandler invokeAsyncHandler coroutine validateAlias tryBind bindingValueIdentities'.split())
 LOCAL_NAMES = FACTORY_LOCALS | set('args value key item entry raw positionalKeywords keywordCount'.split())
@@ -153,7 +154,7 @@ class Lowering:
         if not stem and not generated:
             codec_names = {word for policy in self.codecs.values()
                            for word in re.findall(r'[a-zA-Z][a-zA-Z0-9]*', policy['type'])}
-            if dollar or alias in KEYWORDS | OBJECT_MEMBERS | {'int', 'double', 'bool', 'num'} | codec_names or alias[0].isupper():
+            if dollar or alias in KEYWORDS | OBJECT_MEMBERS | CORE_ANNOTATIONS | {'int', 'double', 'bool', 'num'} | codec_names or alias[0].isupper():
                 alias = '$' + alias
         if alias in reserved:
             self.error(node, f'Dart name collision: {raw} uses a generator local; choose an alias')
@@ -699,7 +700,8 @@ class Lowering:
                 if isinstance(node, ast.AnnAssign) and isinstance(node.value, ast.Constant):
                     lines += [f'  values[{quote(node.target.id)}] = {self.default(node.value, node.target.id)};']
             for node in classes:
-                cls = '_$' + mod + title(self.identifier(node.name, node, stem=True))
+                name = self.identifier(node.name, node, stem=True)
+                cls = '_$' + mod + title(name)
                 datatype = any(ast.unparse(d) == 'dataclass' for d in node.decorator_list)
                 members = 'null'
                 for field in reversed(class_fields[node.name]):
@@ -708,13 +710,13 @@ class Lowering:
                     if owner is node:
                         decl = runtime_declaration(original)
                         members = decl[:-1] + ', next: ' + members + ')'
-                lines += [f'  late final HostClass<{cls}> host{node.name};', f'  host{node.name} = HostClass<{cls}>({quote(node.name)}, isDataclass: {str(datatype).lower()}, declaration: const HostDeclaration({quote(node.name)}, kind: HostDeclarationKind.classType, firstMember: {members}),']
+                lines += [f'  late final HostClass<{cls}> host{name};', f'  host{name} = HostClass<{cls}>({quote(node.name)}, isDataclass: {str(datatype).lower()}, declaration: const HostDeclaration({quote(node.name)}, kind: HostDeclarationKind.classType, firstMember: {members}),']
                 def invocation(key, original, kind):
                     handler = self.identifier(key, original)
                     decoder = '_$decode' + mod + title(handler)
                     args = f'{decoder}(p, k, supplement, state)'
                     if original.name == '__init__': return handler + '(' + args + ')'
-                    receiver = 'self, ' if kind in ('instance', 'property') else (f'host{node.name}, ' if kind == 'class' else '')
+                    receiver = 'self, ' if kind in ('instance', 'property') else (f'host{name}, ' if kind == 'class' else '')
                     self.context = key + '.return'
                     call = handler + '(' + receiver + args + ')'
                     if not isinstance(original, ast.AsyncFunctionDef):
@@ -745,7 +747,7 @@ class Lowering:
                 exposure = self.class_exposures[node.name]
                 policies = self.dart_policy(exposure)
                 class_policies = self.dart_policy(dict(exposure, eager_attrs=[]))
-                lines += ['    }),', '  );', f"  final class{node.name} = ClassType(host{node.name}, init: {str(exposure['init']).lower()}, policies: {class_policies}, instancePolicies: {policies});", f'  values[{quote(node.name)}] = class{node.name};', f'  bindingValueIdentities[class{node.name}] = {quote(ast.dump(node))};']
+                lines += ['    }),', '  );', f"  final class{name} = ClassType(host{name}, init: {str(exposure['init']).lower()}, policies: {class_policies}, instancePolicies: {policies});", f'  values[{quote(node.name)}] = class{name};', f'  bindingValueIdentities[class{name}] = {quote(ast.dump(node))};']
         lines += ['  final functions = ' + f'generatedFunctions(_${mod}Declarations, [']
 
         for name, variants in groups:
