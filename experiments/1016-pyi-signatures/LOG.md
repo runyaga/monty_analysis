@@ -93,3 +93,61 @@ The publish dry run lists no experiments, then exits 69 because pub.dev is unrea
 HTTP installation and the local hosted package gate still lack runnable socket access in this sandbox.
 The refreshed metrics and signature JSON evidence describe the rebuilt executables.
 No generated binary, cache, or build output enters git. All edits remain uncommitted.
+
+## 2026-12-06: carbon review corrections F1 through F7
+
+I read `summary.md` and `response.md` from `/Users/runyaga/dev/dm2-wt/out/agy-1016-p8b2/`.
+All repository edits stay within the owner's allowed paths. All edits remain uncommitted.
+
+Factory searches: `check-only source hash provenance`, `hook-free package graph`, and `1016 pyi signatures check_only_install`.
+No prior decision found for source hashing or installer graph checks.
+The existing code and `tool/check_packages.dart` supply the behavior under review.
+
+The regression transcripts precede the fixes:
+
+- `evidence/review-red-signatures.txt` records missing unsupported spans and the inconsistent source hash.
+- `evidence/review-red-installer.txt` records lost stderr for empty stdout, invalid JSON, and absent response pins.
+- `evidence/review-red-paths.txt` records the missing filesystem path resolver.
+- `evidence/review-red-hooks.txt` records accepted hooks metadata, hook directories, symlinked hooks, and native build package names.
+
+F1 emits unsupported byte spans for function and class type parameters, class arguments, class decorators, and annotated fields.
+The unsupported-parts test checks their exact source slices and partial status on both versions.
+Function decorators retain their source expressions. Nested class methods remain available in partial results.
+
+F2 documents the `classmethod` receiver bug and cites `evidence/surface-1.6.0.json:601-604`.
+The surface test asserts the observed `Self@create` binding for `cls` on both versions.
+
+F3 writes worker stderr before JSON decoding and pin validation.
+Regression cases check diagnostic presence and ordering before the launcher's own error.
+
+F4 resolves filesystem paths with `package:path` and `Uri.file`.
+The Dart path test covers both Windows drive separators, UNC paths, relative paths, spaces, POSIX paths, and HTTPS URLs.
+The tests run on macOS. They establish path conversion, not Windows process execution.
+
+F5 parameterizes installer acceptance by Monty version and its revision.
+Both source and clean-copy AOT launchers provision and launch the actual 1.6.0 binary.
+Their tests also check offline cache reuse, stdin diagnostics, exit codes, and rejection paths.
+
+F6 matches the package gate's pubspec hooks, root hook directory, and native build package checks.
+The standalone graph scan checks every resolved package and follows root hook symlinks.
+The installer uses `yaml` for the same pubspec parsing semantics as the package gate.
+The fixture test covers a clean package and each rejected surface.
+
+F7 computes the source digest from embedded wrapper sources and the selected crate manifest and lock.
+The same ordered input rule covers 1.6.0 and 1.7.0, including the copied database and signature extractor.
+FINDINGS.md and source-provenance.txt define the exact input and reproduction command.
+The signature tests recompute the digest and check both signature and diagnostic responses.
+The legacy 1.5.0 comparison retains its separate source hash rule.
+
+Both locked offline release builds pass. Eight signature tests pass per version.
+Two installer tests pass per version through each launcher. The clean-copy AOT build passes.
+The Dart path test and hook graph fixture test pass. The resolved installer graph passes its scan.
+Scoped Dart analysis reports `No issues found!`. Rust formatting and `git diff --check` pass.
+The refreshed JSON evidence, metrics, asset digest, and source-provenance transcript describe the rebuilt binaries.
+Generated binaries and caches stay ignored.
+
+The native bridge test fails against the refreshed asset with `Bad state: invalid checker response`.
+`lib/src/literal_check/driver.dart:9` pins the old source digest. The owner's allowed paths exclude this file.
+That consumer needs a hash-contract update before it accepts these rebuilt workers.
+`evidence/review-native-dart-test.txt` records the failure. FINDINGS.md names this remaining integration risk.
+HTTP transfer and installation on other operating systems retain their documented evidence limits.

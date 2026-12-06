@@ -1,0 +1,9 @@
+test/asset_path_test.dart:13:30: Error: Method not found: 'assetUri'.
+    final actual = installer.assetUri(manifest, {'path': entry.key});
+                             ^^^^^^^^
+test/asset_path_test.dart:19:30: Error: Method not found: 'assetUri'.
+  final relative = installer.assetUri(windowsManifest, {'path': r'bin\monty.exe'});
+                             ^^^^^^^^
+test/asset_path_test.dart:23:25: Error: Method not found: 'assetUri'.
+  final url = installer.assetUri(manifest, {'url': 'https://example.com/worker'});
+                        ^^^^^^^^

@@ -1,4 +1,5 @@
 """Assert semantic facts and check-only behavior for the gate B corpus."""
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -16,11 +17,32 @@ class SignatureTests(unittest.TestCase):
         self.assertIn(result.returncode, (0, 1), result.stderr + result.stdout)
         value = json.loads(result.stdout)
         self.assertEqual(value['checker_version'], EXPECTED_VERSION)
-        self.assertEqual(value['checker_source_hash'], {
-            '1.7.0': '47675956ec26dfa6344c7acab157fa27089ff1fd9c8c5118d2eaa6fe937ab52e',
-            '1.6.0': '937bfb9a519aefc09152522b44e936e9903b98172ed731394f66f9394a3df9db',
-        }[EXPECTED_VERSION])
         return value
+
+    def test_source_hash(self):
+        value = self.extract('clean.pyi')
+        root = HERE.parents[1] / 'native/check_only'
+        crate = root / 'comparison16' if EXPECTED_VERSION == '1.6.0' else root
+        inputs = [root / 'src' / name for name in ('main.rs', 'signature_db.rs', 'signatures.rs')]
+        inputs += [crate / 'Cargo.toml', crate / 'Cargo.lock']
+        expected_hash = hashlib.sha256(b''.join(p.read_bytes() for p in inputs)).hexdigest()
+        self.assertEqual(value['checker_source_hash'], expected_hash)
+        diagnostic = subprocess.run([str(BINARY)], input=json.dumps({
+            'schema': 1, 'source': 'x: int = 1', 'path': 'main.py',
+        }), capture_output=True, text=True, timeout=20)
+        self.assertEqual(diagnostic.returncode, 0, diagnostic.stderr)
+        self.assertEqual(json.loads(diagnostic.stdout)['checker_source_hash'], expected_hash)
+
+
+    def test_unsupported_declaration_parts(self):
+        value = self.extract('unsupported_parts.pyi')
+        source = (HERE / 'fixtures/unsupported_parts.pyi').read_bytes()
+        spans = [source[item['span'][0]:item['span'][1]].decode() for item in value['unsupported']]
+        for part in ('[T]', '(Base)', '@decorate', 'field: int'):
+            self.assertIn(part, spans)
+        self.assertEqual(spans.count('[T]'), 2)
+        self.assertEqual(value['status'], 'partial')
+        self.assertEqual([f['qualified_name'] for f in value['functions']], ['identity', 'decorate', 'Box.method'])
 
     def test_type_alias(self):
         value = self.extract('type_alias.pyi')
@@ -56,6 +78,7 @@ class SignatureTests(unittest.TestCase):
         self.assertEqual(len(methods), 4)
         self.assertEqual(methods['Client.fetch']['parameters'][2]['default']['source'], '3')
         self.assertEqual(methods['Client.create']['return']['resolved_type']['display'], 'Client')
+        self.assertEqual(methods['Client.create']['parameters'][0]['resolved_binding_type']['display'], 'Self@create')
         self.assertEqual(methods['Client.parse']['resolved_callable']['display'], 'Unknown')
         self.assertEqual(len(value['diagnostics']), 2)
         self.assertTrue(all(d['id'] == 'unresolved-reference' for d in value['diagnostics']))

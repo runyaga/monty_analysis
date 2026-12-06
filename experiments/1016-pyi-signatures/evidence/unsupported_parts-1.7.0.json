@@ -1,0 +1,155 @@
+{
+  "capability_profile": "experimental-syntax-and-ty-display",
+  "checker_revision": "46a2daa8a6273216bd3969d23576bfcfa998b460",
+  "checker_source_hash": "ab80981f92770ef5f4bd0498734b615e3e547a949bdb0f9ef4e1bda06174af74",
+  "checker_version": "1.7.0",
+  "diagnostics": [],
+  "functions": [
+    {
+      "async": false,
+      "decorators": [],
+      "parameters": [
+        {
+          "annotation": "T",
+          "default": null,
+          "kind": "positional_or_keyword",
+          "name": "value",
+          "resolved_annotation": {
+            "display": "T@identity",
+            "representation": "ty-display-not-stable-type-schema"
+          },
+          "resolved_binding_type": {
+            "display": "T@identity",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        }
+      ],
+      "qualified_name": "identity",
+      "resolved_callable": {
+        "display": "def identity[T](value: T) -> T",
+        "representation": "ty-display-not-stable-type-schema"
+      },
+      "return": {
+        "annotation": "T",
+        "resolved_type": {
+          "display": "T@identity",
+          "representation": "ty-display-not-stable-type-schema"
+        }
+      },
+      "span": [
+        0,
+        35
+      ]
+    },
+    {
+      "async": false,
+      "decorators": [],
+      "parameters": [
+        {
+          "annotation": null,
+          "default": null,
+          "kind": "positional_or_keyword",
+          "name": "cls",
+          "resolved_annotation": null,
+          "resolved_binding_type": {
+            "display": "Unknown",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        }
+      ],
+      "qualified_name": "decorate",
+      "resolved_callable": {
+        "display": "def decorate(cls) -> Unknown",
+        "representation": "ty-display-not-stable-type-schema"
+      },
+      "return": {
+        "annotation": null,
+        "resolved_type": null
+      },
+      "span": [
+        52,
+        74
+      ]
+    },
+    {
+      "async": false,
+      "decorators": [],
+      "parameters": [
+        {
+          "annotation": null,
+          "default": null,
+          "kind": "positional_or_keyword",
+          "name": "self",
+          "resolved_annotation": null,
+          "resolved_binding_type": {
+            "display": "Self@method",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        }
+      ],
+      "qualified_name": "Box.method",
+      "resolved_callable": {
+        "display": "def method(self) -> int",
+        "representation": "ty-display-not-stable-type-schema"
+      },
+      "return": {
+        "annotation": "int",
+        "resolved_type": {
+          "display": "int",
+          "representation": "ty-display-not-stable-type-schema"
+        }
+      },
+      "span": [
+        124,
+        152
+      ]
+    }
+  ],
+  "limitations": [
+    "Resolved types are display strings, not a structural type algebra.",
+    "Defaults are source expressions, never evaluated.",
+    "Overloads are separate source declarations, not a resolved overload set.",
+    "Exports, re-exports, inherited members and bridge compatibility are not computed."
+  ],
+  "path": "experiments/1016-pyi-signatures/fixtures/unsupported_parts.pyi",
+  "schema": 1,
+  "source_sha256": "41c88965028147e353ea30fc68a0e236ed7018283fb89557d2e1a72f2ffc9773",
+  "status": "partial",
+  "unsupported": [
+    {
+      "reason": "function type parameters are not exported",
+      "span": [
+        12,
+        15
+      ]
+    },
+    {
+      "reason": "class type parameters are not exported",
+      "span": [
+        94,
+        97
+      ]
+    },
+    {
+      "reason": "class bases and keywords are not exported",
+      "span": [
+        97,
+        103
+      ]
+    },
+    {
+      "reason": "class decorators are not exported",
+      "span": [
+        75,
+        84
+      ]
+    },
+    {
+      "reason": "annotated fields are not exported",
+      "span": [
+        109,
+        119
+      ]
+    }
+  ]
+}

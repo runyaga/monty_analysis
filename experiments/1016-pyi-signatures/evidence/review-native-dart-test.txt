@@ -1,0 +1,20 @@
+00:00 +0: loading test/native_checker_test.dart
+00:00 +0: bridge checks types and stubs without executing Python
+00:00 +0 -1: bridge checks types and stubs without executing Python [E]
+  Expected: <0>
+    Actual: <2>
+  
+  {"setup_error":"Bad state: invalid checker response"}
+  
+  package:matcher                      expect
+  test/native_checker_test.dart 50:9   main.<fn>.check
+  ===== asynchronous gap ===========================
+  test/native_checker_test.dart 59:10  main.<fn>
+  
+00:00 +0 -1: Some tests failed.
+
+Failing tests:
+  test/native_checker_test.dart: bridge checks types and stubs without executing Python
+
+Consider enabling the flag chain-stack-traces to receive more detailed exceptions.
+For example, 'dart test --chain-stack-traces'.

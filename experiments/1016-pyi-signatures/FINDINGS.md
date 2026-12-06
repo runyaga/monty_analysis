@@ -39,12 +39,22 @@ Each parameter contains its name, kind, original annotation, resolved annotation
 The binding type distinguishes `*args: float` from the local `tuple[float, ...]` value.
 A missing default is null. An explicit `None` or `...` retains its source expression.
 Defaults carry `status: unevaluated` and an inferred type. They contain no executable recipe or materialized value.
-`checker_source_hash` records upstream checker source provenance in signature and diagnostic responses.
-For 1.7.0 and 1.5.0, it hashes `crates/monty-type-checking/src/type_check.rs` at the pinned revision.
-For 1.6.0, it hashes the crate archive, including the private database source used by this prototype.
-The archive digest is `937bfb9a519aefc09152522b44e936e9903b98172ed731394f66f9394a3df9db`.
-[evidence/source-provenance.txt](evidence/source-provenance.txt) records the hash commands and results.
-The source hash excludes this wrapper and transitive crates. The installer digest identifies the executable.
+`checker_source_hash` identifies the embedded wrapper sources and the selected crate's dependency pins for 1.6.0 and 1.7.0.
+SHA-256 consumes these raw files in this exact order, without separators:
+
+1. `native/check_only/src/main.rs`
+2. `native/check_only/src/signature_db.rs`
+3. `native/check_only/src/signatures.rs`
+4. The selected crate's `Cargo.toml`
+5. The selected crate's `Cargo.lock`
+
+The selected crate is `native/check_only` for 1.7.0 and `native/check_only/comparison16` for 1.6.0.
+Rust embeds these bytes with `include_bytes!`. Both signature and diagnostic responses use the computed hash.
+The hash includes the copied database source and extraction code. Dependency locks identify upstream revisions and crate checksums.
+The hash excludes dependency source bytes, compiler inputs, and executable bytes. It does not prove a reproducible build.
+The legacy 1.5.0 comparison retains its `type_check.rs` hash and has no signature command.
+[evidence/source-provenance.txt](evidence/source-provenance.txt) records the input rule and digests.
+The installer digest identifies the executable.
 The input content digest identifies the input bytes. Qualified names are source labels, not stable nominal identities.
 
 | Surface | Both 1.6.0 and 1.7.0 |
@@ -60,11 +70,15 @@ The input content digest identifies the input bytes. Qualified names are source 
 | Class instance methods | Qualified names, receiver binding types, and method signatures |
 | Forward return annotation `"Client"` | Resolves to `Client` |
 | Async function | Async flag, annotated return, and coroutine callable display |
-| `staticmethod`, `classmethod` | Unresolved builtin diagnostics, Unknown callable displays |
+| `staticmethod`, `classmethod` | Unresolved builtin diagnostics, Unknown callable displays, incorrect `cls` binding |
 | Missing dependency | Unknown type and diagnostics |
 | `Any` | Preserved as Any, without a safety proof |
 | PEP 695 aliases, including `Items[T]` | Accepted declarations, alias names retained in resolved displays |
 | Conditional declaration | Explicit unsupported span, partial status |
+
+`@classmethod` mis-infers `cls` as the instance receiver `Self@create`, rather than `type[Client]`.
+[evidence/surface-1.6.0.json:601-604](evidence/surface-1.6.0.json#L601-L604) records this bug.
+The 1.7.0 surface output has the same binding. The surface test asserts this known limitation.
 
 The surface fixture has 11 declarations, including two overload arms and four class methods.
 The functions, diagnostics, unsupported list, and status match exactly between the two versions.
@@ -100,7 +114,10 @@ A generator must not parse those strings as a stable type algebra.
 Defaults retain source expressions. The prototype supplies no portable literal-value encoding or default identity model.
 Overload records retain source order. The prototype supplies no structural overload-set identity or receiver-mode contract.
 The command exports direct function and class-method syntax, not module export closure, inherited members, or a module graph.
-Generic declarations, properties, re-exports, exposure metadata, and Habit-specific forms have no acceptance evidence here.
+Function and class type parameters, class bases, class keywords, class decorators, and annotated fields emit unsupported spans.
+Their presence forces partial status. Function decorators retain their source expressions in function records.
+The unsupported-parts fixture checks exact byte spans and retained methods on both versions.
+Properties, re-exports, exposure metadata, and Habit-specific forms have no acceptance evidence here.
 PEP 695 aliases participate in function annotation resolution. The command emits no separate alias records.
 Diagnostic IDs come directly from the pinned ty version. Schema 1 does not normalize those IDs.
 For the missing import in `refusals.pyi`, 1.6.0 emits `unresolved-import` and 1.7.0 emits `import-not-found`.
@@ -112,16 +129,12 @@ Neither the signature output nor the installer proves Dart callback compatibilit
 ## Hookless installation
 
 The standalone package is `tool/check_only_install`.
-`dart pub deps` reports:
-
-```text
-Dart SDK 3.14.0
-Flutter SDK 3.50.1
-check_only_install 0.0.1
-└── crypto 3.0.8
-```
-
-The package graph scan finds zero `hook/` directories for both packages.
+The package depends on `crypto`, `path`, and `yaml`.
+`path` resolves filesystem paths, including Windows drive letters and UNC paths.
+`yaml` reads dependency pubspecs with the package gate's parser.
+The graph check rejects pubspec `hooks`, root `hook/` directories, and `native_assets*` or `native_toolchain*` package names.
+Directory checks follow symlinks. The scan covers every resolved package in `package_config.json`.
+[evidence/review-green-dart.txt](evidence/review-green-dart.txt) records the complete resolved graph and path checks.
 A clean package copy resolves offline, passes that scan, and compiles to an executable.
 The compiled launcher provisions a local prebuilt and runs its signature and stdin diagnostic commands.
 The installer requires neither Rust nor Python. The producer build uses Rust.
@@ -133,6 +146,11 @@ The trusted manifest binds those pins to the binary digest. Response checks conf
 The cache key contains the platform and full digest. Every launch verifies the cached bytes.
 Tests cover installation, executable permissions, reuse after source removal, corruption, wrong hashes, missing hashes, and missing platforms.
 Tests also cover response pin checks, stdin forwarding, and worker exit codes 0 and 1.
+The source and clean-copy AOT launchers provision and launch the 1.6.0 and 1.7.0 binaries.
+[evidence/review-green-installer-1.6.0.txt](evidence/review-green-installer-1.6.0.txt) records source launcher acceptance for 1.6.0.
+[evidence/review-green-aot-1.6.0.txt](evidence/review-green-aot-1.6.0.txt) records AOT launcher acceptance for 1.6.0.
+The stderr tests cover empty stdout, malformed JSON, and missing response pins.
+Worker stderr precedes JSON decoding and response validation, including timeout failures.
 The worker and output streams share a 30-second timeout, including blocked input and inherited output pipes.
 `CHECK_ONLY_WORKER_TIMEOUT_MS` accepts a positive override in milliseconds.
 An early input closure retains worker stdout. A timeout kills the worker and retains captured output.
@@ -152,12 +170,12 @@ Twenty samples per binary include reading the fixture, database setup, resolutio
 
 | Monty | Binary bytes | Gzip bytes | Median extraction | Min–max |
 | --- | ---: | ---: | ---: | ---: |
-| 1.7.0 | 22,066,080 | 8,033,316 | 14.17 ms | 13.51–15.32 ms |
-| 1.6.0 | 19,682,256 | 7,224,052 | 14.48 ms | 13.76–15.14 ms |
+| 1.7.0 | 22,148,640 | 8,057,940 | 16.96 ms | 14.74–19.58 ms |
+| 1.6.0 | 19,781,344 | 7,251,468 | 18.64 ms | 16.25–21.51 ms |
 
-The standalone AOT installer occupies 6,585,664 bytes.
-Its first local install into an empty cache takes 368.49 ms in one sample.
-Its cached launch median is 122.00 ms across 20 samples, including hashing and the worker invocation.
+The standalone AOT installer occupies 6,618,496 bytes.
+Its first local install into an empty cache takes 424.09 ms in one sample.
+Its cached launch median is 148.89 ms across 20 samples, including hashing and the worker invocation.
 These are local host measurements, not cold-machine or network-download measurements.
 [evidence/metrics.json](evidence/metrics.json) contains hashes, raw samples, and measurement methods.
 Both binaries link system `libiconv` and `libSystem`. The 1.6.0 binary also links `CoreFoundation`. Neither linkage transcript lists a Python runtime library.
@@ -165,11 +183,14 @@ Both binaries link system `libiconv` and `libSystem`. The 1.6.0 binary also link
 
 ## Checks and reproduction
 
-Six Python signature tests pass per version. Two installer tests pass for each launcher.
+Eight Python signature tests pass per version. Two installer tests pass per version through each launcher.
 [evidence/installer-test.txt](evidence/installer-test.txt) records the Dart source run.
 [evidence/installer-aot-test.txt](evidence/installer-aot-test.txt) records the clean-copy AOT run.
 [evidence/clean-consumer.txt](evidence/clean-consumer.txt) records offline resolution, hook scanning, and AOT compilation.
-The existing Dart native checker test passes against the refreshed 1.7.0 asset.
+The existing Dart native checker test fails against the refreshed 1.7.0 asset.
+`lib/src/literal_check/driver.dart:9` pins the old source hash and rejects the new response hash.
+The allowed paths exclude that driver. Its hash contract needs a follow-up change before native driver use.
+[evidence/review-native-dart-test.txt](evidence/review-native-dart-test.txt) records the failure.
 Scoped Dart analysis reports `No issues found!` for `lib bin test tool/check_only_install tool/check_packages.dart`.
 Whole-tree analysis reports 56 issues from unresolved plugin package imports. The plugin package lacks resolved dependencies here.
 The full Dart suite reports 38 passes and seven failures from denied loopback socket binding.
@@ -191,6 +212,10 @@ python3 experiments/1016-pyi-signatures/test_signatures.py \
 python3 experiments/1016-pyi-signatures/test_signatures.py \
   native/check_only/comparison16/target/release/monty-check-only 1.6.0
 python3 tool/check_only_install/test/install_test.py native/check_only/target/release/monty-check-only
+python3 tool/check_only_install/test/install_test.py \
+  native/check_only/comparison16/target/release/monty-check-only 1.6.0
+(cd tool/check_only_install && dart --suppress-analytics run test/asset_path_test.dart)
+python3 tool/check_only_install/test/hook_graph_test.py
 clean_installer=$(mktemp -d /tmp/1016-installer.XXXXXX)
 cp tool/check_only_install/pubspec.yaml tool/check_only_install/pubspec.lock "$clean_installer/"
 cp -R tool/check_only_install/bin tool/check_only_install/test "$clean_installer/"
@@ -211,12 +236,16 @@ Offline Cargo builds require cached dependencies and a writable Cargo home.
 `build.py --stage` copies the host release executable and refreshes the selected asset digest before Dart tests.
 The shell block targets macOS arm64, the measured host. `otool` is a macOS tool.
 For a read-only Cargo home, use a writable `CARGO_HOME` seeded with the same cached dependencies.
-The 1.6.0 source hash can be reproduced against the read-only upstream repository:
+The source hash can be reproduced for either selected crate:
 
 ```sh
-git -C /Users/runyaga/dev/monty archive 3f89dcbf82071896efb5e3ded507db4191e8d829 \
-  crates/monty-type-checking | shasum -a 256
+cat native/check_only/src/main.rs native/check_only/src/signature_db.rs \
+  native/check_only/src/signatures.rs native/check_only/comparison16/Cargo.toml \
+  native/check_only/comparison16/Cargo.lock | shasum -a 256
 ```
+
+Use `native/check_only/Cargo.toml` and `native/check_only/Cargo.lock` for 1.7.0.
+The signature test recomputes this digest from the checkout and compares it with the worker response.
 
 The installer README contains launch, AOT compilation, dependency scan, and optional HTTP test commands.
 `collect_evidence.py` expects both release binaries, the selected asset, and `/tmp/1016-clean-installer`.

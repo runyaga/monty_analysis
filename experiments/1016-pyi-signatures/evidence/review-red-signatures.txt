@@ -1,0 +1,26 @@
+...F...F
+======================================================================
+FAIL: test_source_hash (__main__.SignatureTests.test_source_hash)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/runyaga/dev/dm2-wt/ma-p8b/experiments/1016-pyi-signatures/test_signatures.py", line 29, in test_source_hash
+    self.assertEqual(value['checker_source_hash'], expected_hash)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: '47675956ec26dfa6344c7acab157fa27089ff1fd9c8c5118d2eaa6fe937ab52e' != '5c496d08935ea686b97e7aea323a3f70259659bead9b60c453520703397db428'
+- 47675956ec26dfa6344c7acab157fa27089ff1fd9c8c5118d2eaa6fe937ab52e
++ 5c496d08935ea686b97e7aea323a3f70259659bead9b60c453520703397db428
+
+
+======================================================================
+FAIL: test_unsupported_declaration_parts (__main__.SignatureTests.test_unsupported_declaration_parts)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/runyaga/dev/dm2-wt/ma-p8b/experiments/1016-pyi-signatures/test_signatures.py", line 37, in test_unsupported_declaration_parts
+    self.assertIn(part, spans)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^
+AssertionError: '[T]' not found in []
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.093s
+
+FAILED (failures=2)

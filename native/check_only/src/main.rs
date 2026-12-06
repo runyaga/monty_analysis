@@ -20,17 +20,41 @@ const VERSION: &str = "1.7.0";
 const REVISION: &str = "c707204276f017ce683061e9b8f5ee2b05243359";
 #[cfg(feature = "checker15")]
 const VERSION: &str = "1.5.0";
-#[cfg(not(any(feature = "checker15", feature = "checker16")))]
-const SOURCE_HASH: &str = "47675956ec26dfa6344c7acab157fa27089ff1fd9c8c5118d2eaa6fe937ab52e";
-#[cfg(feature = "checker15")]
-const SOURCE_HASH: &str = "410f1b49c9fef729e02ec4f9f85cee96e927eae5bd386bb736c3dde07971723f";
 
 #[cfg(feature = "checker16")]
 const REVISION: &str = "3f89dcbf82071896efb5e3ded507db4191e8d829";
 #[cfg(feature = "checker16")]
 const VERSION: &str = "1.6.0";
-#[cfg(feature = "checker16")]
-const SOURCE_HASH: &str = "937bfb9a519aefc09152522b44e936e9903b98172ed731394f66f9394a3df9db";
+#[cfg(not(feature = "checker15"))]
+fn source_hash() -> String {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    for source in [
+        include_bytes!("main.rs").as_slice(),
+        include_bytes!("signature_db.rs").as_slice(),
+        include_bytes!("signatures.rs").as_slice(),
+    ] {
+        hash.update(source);
+    }
+    #[cfg(feature = "checker16")]
+    let crate_inputs = (
+        include_bytes!("../comparison16/Cargo.toml").as_slice(),
+        include_bytes!("../comparison16/Cargo.lock").as_slice(),
+    );
+    #[cfg(not(feature = "checker16"))]
+    let crate_inputs = (
+        include_bytes!("../Cargo.toml").as_slice(),
+        include_bytes!("../Cargo.lock").as_slice(),
+    );
+    hash.update(crate_inputs.0);
+    hash.update(crate_inputs.1);
+    format!("{:x}", hash.finalize())
+}
+
+#[cfg(feature = "checker15")]
+fn source_hash() -> &'static str {
+    "410f1b49c9fef729e02ec4f9f85cee96e927eae5bd386bb736c3dde07971723f"
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -104,7 +128,7 @@ fn check(input: &str) -> Result<Option<String>, String> {
 
 fn response(status: &str, diagnostics: Option<String>, error: Option<String>) -> Value {
     json!({"schema": 1, "checker_version": VERSION, "checker_revision": REVISION,
-        "checker_source_hash": SOURCE_HASH,
+        "checker_source_hash": source_hash(),
         "backend": "monty-type-checking", "status": status,
         "diagnostics": diagnostics, "error": error})
 }

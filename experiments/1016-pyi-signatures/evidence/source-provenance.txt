@@ -1,11 +1,13 @@
-$ git -C /Users/runyaga/dev/monty show 46a2daa8a6273216bd3969d23576bfcfa998b460:crates/monty-type-checking/src/type_check.rs | shasum -a 256
-47675956ec26dfa6344c7acab157fa27089ff1fd9c8c5118d2eaa6fe937ab52e  -
+SHA-256 input: raw concatenation, without separators, in this order:
+src/main.rs, src/signature_db.rs, src/signatures.rs, selected Cargo.toml, selected Cargo.lock.
+Paths are relative to native/check_only, except the selected crate files.
+Dependency pins identify upstream sources. The digest excludes dependency source bytes and compiler inputs.
+The legacy 1.5.0 comparison retains its type_check.rs digest.
 
-$ git -C /Users/runyaga/dev/monty show 3f89dcbf82071896efb5e3ded507db4191e8d829:crates/monty-type-checking/src/type_check.rs | shasum -a 256
-410f1b49c9fef729e02ec4f9f85cee96e927eae5bd386bb736c3dde07971723f  -
+1.7.0 selected crate: native/check_only
+cat native/check_only/src/main.rs native/check_only/src/signature_db.rs native/check_only/src/signatures.rs native/check_only/Cargo.toml native/check_only/Cargo.lock | shasum -a 256
+ab80981f92770ef5f4bd0498734b615e3e547a949bdb0f9ef4e1bda06174af74
 
-$ git -C /Users/runyaga/dev/monty show c707204276f017ce683061e9b8f5ee2b05243359:crates/monty-type-checking/src/type_check.rs | shasum -a 256
-410f1b49c9fef729e02ec4f9f85cee96e927eae5bd386bb736c3dde07971723f  -
-
-$ git -C /Users/runyaga/dev/monty archive 3f89dcbf82071896efb5e3ded507db4191e8d829 crates/monty-type-checking | shasum -a 256
-937bfb9a519aefc09152522b44e936e9903b98172ed731394f66f9394a3df9db  -
+1.6.0 selected crate: native/check_only/comparison16
+cat native/check_only/src/main.rs native/check_only/src/signature_db.rs native/check_only/src/signatures.rs native/check_only/comparison16/Cargo.toml native/check_only/comparison16/Cargo.lock | shasum -a 256
+d59ff57be9e241dd6c59447990696ff7f43c6c6509bcf9474cefa89a23db264e

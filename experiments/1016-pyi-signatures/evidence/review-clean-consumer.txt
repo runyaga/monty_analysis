@@ -1,0 +1,12 @@
+Resolving dependencies...
+Downloading packages...
+Got dependencies!
+collection: no hooks or native build dependencies
+crypto: no hooks or native build dependencies
+path: no hooks or native build dependencies
+source_span: no hooks or native build dependencies
+string_scanner: no hooks or native build dependencies
+term_glyph: no hooks or native build dependencies
+yaml: no hooks or native build dependencies
+check_only_install: no hooks or native build dependencies
+Generated: /tmp/1016-clean-installer

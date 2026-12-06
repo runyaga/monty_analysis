@@ -36,6 +36,13 @@ fn parameter(
             "status": "unevaluated", "inferred_type": resolved(d, model)}))})
 }
 
+fn unsupported_part(node: &impl Ranged, reason: &str, unsupported: &mut Vec<Value>) {
+    unsupported.push(
+        json!({"span": [u32::from(node.range().start()), u32::from(node.range().end())],
+        "reason": reason}),
+    );
+}
+
 fn declarations(
     source: &str,
     body: &[Stmt],
@@ -47,6 +54,13 @@ fn declarations(
     for stmt in body {
         match stmt {
             Stmt::FunctionDef(f) => {
+                if let Some(params) = &f.type_params {
+                    unsupported_part(
+                        params.as_ref(),
+                        "function type parameters are not exported",
+                        unsupported,
+                    );
+                }
                 let mut params = Vec::new();
                 let p = &f.parameters;
                 for arg in &p.posonlyargs {
@@ -89,18 +103,39 @@ fn declarations(
                         "resolved_type": f.returns.as_ref().map(|a| resolved(a.as_ref(), model))},
                     "resolved_callable": resolved(f, model)}));
             }
-            Stmt::ClassDef(c) => declarations(
-                source,
-                &c.body,
-                &format!("{prefix}{}.", c.name),
-                model,
-                functions,
-                unsupported,
-            ),
+            Stmt::ClassDef(c) => {
+                if let Some(params) = &c.type_params {
+                    unsupported_part(
+                        params.as_ref(),
+                        "class type parameters are not exported",
+                        unsupported,
+                    );
+                }
+                if let Some(arguments) = &c.arguments {
+                    unsupported_part(
+                        arguments.as_ref(),
+                        "class bases and keywords are not exported",
+                        unsupported,
+                    );
+                }
+                for decorator in &c.decorator_list {
+                    unsupported_part(decorator, "class decorators are not exported", unsupported);
+                }
+                declarations(
+                    source,
+                    &c.body,
+                    &format!("{prefix}{}.", c.name),
+                    model,
+                    functions,
+                    unsupported,
+                );
+            }
+            Stmt::AnnAssign(field) => {
+                unsupported_part(field, "annotated fields are not exported", unsupported);
+            }
             Stmt::Import(_)
             | Stmt::ImportFrom(_)
             | Stmt::TypeAlias(_)
-            | Stmt::AnnAssign(_)
             | Stmt::Assign(_)
             | Stmt::Expr(_)
             | Stmt::Pass(_) => {}
@@ -145,7 +180,7 @@ pub fn extract(path: &str) -> Result<Value, String> {
     Ok(
         json!({"schema": 1, "status": if diagnostics.is_empty() && unsupported.is_empty() { "extracted" } else { "partial" }, "capability_profile": "experimental-syntax-and-ty-display",
         "checker_version": crate::VERSION, "checker_revision": crate::REVISION,
-        "checker_source_hash": crate::SOURCE_HASH,
+        "checker_source_hash": crate::source_hash(),
         "source_sha256": format!("{:x}", Sha256::digest(source.as_bytes())),
         "path": path, "functions": functions, "unsupported": unsupported,
         "diagnostics": diagnostics,

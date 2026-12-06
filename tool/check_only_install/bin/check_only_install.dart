@@ -4,6 +4,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:path/path.dart' as p;
 
 String hostPlatform() => switch (Abi.current()) {
   Abi.macosArm64 => 'macos-arm64',
@@ -21,6 +22,22 @@ const checkerPins = {
   '1.7.0': '46a2daa8a6273216bd3969d23576bfcfa998b460',
   '1.6.0': '3f89dcbf82071896efb5e3ded507db4191e8d829',
 };
+
+Uri assetUri(Uri manifest, Map<String, dynamic> asset) {
+  final url = asset['url'];
+  if (url is String) return manifest.resolve(url);
+  final path = asset['path'];
+  if (path is! String) throw StateError('asset lacks url or path');
+  final windows =
+      p.windows.isAbsolute(path) ||
+      RegExp(r'^/[A-Za-z]:/').hasMatch(manifest.path);
+  final context = windows ? p.windows : p.posix;
+  final base = context.dirname(manifest.toFilePath(windows: windows));
+  return Uri.file(
+    context.normalize(context.join(base, path)),
+    windows: windows,
+  );
+}
 
 Future<void> main(List<String> args) async {
   try {
@@ -66,9 +83,7 @@ Future<void> main(List<String> args) async {
       final staging = await cache.createTemp('install-');
       final candidate = File('${staging.path}/worker$suffix');
       try {
-        final location = asset['url'] ?? asset['path'];
-        if (location is! String) throw StateError('asset lacks url or path');
-        final uri = manifestFile.uri.resolve(location);
+        final uri = assetUri(manifestFile.uri, asset);
         if (uri.scheme == 'file') {
           await File.fromUri(uri).copy(candidate.path);
         } else if (uri.scheme == 'https' ||
@@ -157,9 +172,9 @@ Future<void> main(List<String> args) async {
     }
     final body = output.toString();
     final errorBody = errors.toString();
+    stderr.write(errorBody);
     if (timedOut) {
       stdout.write(body);
-      stderr.write(errorBody);
       throw TimeoutException('worker timed out after $timeoutMs ms');
     }
     final response = jsonDecode(body) as Map<String, dynamic>;
@@ -169,7 +184,6 @@ Future<void> main(List<String> args) async {
       throw StateError('worker schema or Monty pin mismatch');
     }
     stdout.write(body);
-    stderr.write(errorBody);
     exitCode = code;
   } catch (error) {
     stderr.writeln('check_only_install: $error');

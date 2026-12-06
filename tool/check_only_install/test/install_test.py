@@ -17,6 +17,9 @@ import unittest
 PACKAGE = Path(__file__).resolve().parents[1]
 ROOT = PACKAGE.parents[1]
 BINARY = Path(sys.argv.pop(1)).resolve() if len(sys.argv) > 1 else ROOT / 'native/check_only/target/release/monty-check-only'
+EXPECTED_VERSION = sys.argv.pop(1) if len(sys.argv) > 1 else '1.7.0'
+REVISION = {'1.7.0': '46a2daa8a6273216bd3969d23576bfcfa998b460',
+            '1.6.0': '3f89dcbf82071896efb5e3ded507db4191e8d829'}[EXPECTED_VERSION]
 HOST = {'Darwin': 'macos', 'Linux': 'linux', 'Windows': 'windows'}[platform.system()] + '-' + ('arm64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x64')
 FIXTURE = ROOT / 'experiments/1016-pyi-signatures/fixtures/surface.pyi'
 
@@ -81,6 +84,14 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(missing.returncode, 2)
             self.assertIn('pin mismatch', missing.stderr)
             self.assertEqual(missing.stdout, '')
+            for output in ('', 'not json', '{"schema":1}'):
+                with self.subTest(output=output):
+                    worker.write_text('#!/bin/sh\nprintf "%s" ' + shlex.quote(output) + '\nprintf "worker diagnostic\\n" >&2\nexit 2\n')
+                    asset['sha256'] = hashlib.sha256(worker.read_bytes()).hexdigest()
+                    failed = run(asset)
+                    self.assertEqual(failed.returncode, 2)
+                    self.assertIn('worker diagnostic', failed.stderr)
+                    self.assertLess(failed.stderr.index('worker diagnostic'), failed.stderr.index('check_only_install:'))
             print('PASS pre-launch fields and hash, early-exit stdout, blocked stdin timeout, missing response pins')
 
     def test_install_and_refusals(self):
@@ -98,8 +109,8 @@ class InstallerTests(unittest.TestCase):
                 manifest = {'schema': 1, 'assets': {HOST: {
                     'url': f'http://127.0.0.1:{server.server_port}/worker' if server else (root / 'worker').as_uri(),
                     'sha256': hashlib.sha256(payload).hexdigest(),
-                    'checker_version': '1.7.0',
-                    'checker_revision': '46a2daa8a6273216bd3969d23576bfcfa998b460',
+                    'checker_version': EXPECTED_VERSION,
+                    'checker_revision': REVISION,
                 }}}
                 path = root / 'assets.json'
                 cache = root / 'cache'
@@ -130,11 +141,11 @@ class InstallerTests(unittest.TestCase):
                 self.assertEqual(diagnosed.returncode, 1, diagnosed.stderr)
                 self.assertEqual(json.loads(diagnosed.stdout)['status'], 'diagnostics')
                 asset = manifest['assets'][HOST]
-                asset['checker_version'] = '1.6.0'
+                asset['checker_version'] = '1.7.0' if EXPECTED_VERSION == '1.6.0' else '1.6.0'
                 mismatch = run(['signatures', str(FIXTURE)])
                 self.assertEqual(mismatch.returncode, 2)
                 self.assertIn('pin mismatch', mismatch.stderr)
-                asset['checker_version'] = '1.7.0'
+                asset['checker_version'] = EXPECTED_VERSION
                 cached_file = next(cache.glob(f'{HOST}-*'))
                 cached_file.write_bytes(b'corrupt')
                 corrupt = run(['signatures', str(FIXTURE)])

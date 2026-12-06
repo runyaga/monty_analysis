@@ -1,0 +1,11 @@
+PASS asset paths
+collection: no hooks or native build dependencies
+crypto: no hooks or native build dependencies
+path: no hooks or native build dependencies
+source_span: no hooks or native build dependencies
+string_scanner: no hooks or native build dependencies
+term_glyph: no hooks or native build dependencies
+yaml: no hooks or native build dependencies
+check_only_install: no hooks or native build dependencies
+Analyzing check_only_install...
+No issues found!

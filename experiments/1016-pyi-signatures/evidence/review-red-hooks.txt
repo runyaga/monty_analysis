@@ -1,0 +1,60 @@
+FFFFF
+======================================================================
+FAIL: test_graph_surfaces (__main__.HookGraphTests.test_graph_surfaces) (kind='metadata')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/runyaga/dev/dm2-wt/ma-p8b/tool/check_only_install/test/hook_graph_test.py", line 28, in test_graph_surfaces
+    self.assertEqual(result.returncode == 0, kind == 'clean', result.stdout + result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: True != False : crypto: hook directories=0
+check_only_install: hook directories=0
+
+
+======================================================================
+FAIL: test_graph_surfaces (__main__.HookGraphTests.test_graph_surfaces) (kind='directory')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/runyaga/dev/dm2-wt/ma-p8b/tool/check_only_install/test/hook_graph_test.py", line 28, in test_graph_surfaces
+    self.assertEqual(result.returncode == 0, kind == 'clean', result.stdout + result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: True != False : crypto: hook directories=0
+check_only_install: hook directories=0
+
+
+======================================================================
+FAIL: test_graph_surfaces (__main__.HookGraphTests.test_graph_surfaces) (kind='symlink')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/runyaga/dev/dm2-wt/ma-p8b/tool/check_only_install/test/hook_graph_test.py", line 28, in test_graph_surfaces
+    self.assertEqual(result.returncode == 0, kind == 'clean', result.stdout + result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: True != False : crypto: hook directories=0
+check_only_install: hook directories=0
+
+
+======================================================================
+FAIL: test_graph_surfaces (__main__.HookGraphTests.test_graph_surfaces) (kind='native_assets_cli')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/runyaga/dev/dm2-wt/ma-p8b/tool/check_only_install/test/hook_graph_test.py", line 28, in test_graph_surfaces
+    self.assertEqual(result.returncode == 0, kind == 'clean', result.stdout + result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: True != False : crypto: hook directories=0
+check_only_install: hook directories=0
+
+
+======================================================================
+FAIL: test_graph_surfaces (__main__.HookGraphTests.test_graph_surfaces) (kind='native_toolchain_c')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/runyaga/dev/dm2-wt/ma-p8b/tool/check_only_install/test/hook_graph_test.py", line 28, in test_graph_surfaces
+    self.assertEqual(result.returncode == 0, kind == 'clean', result.stdout + result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: True != False : crypto: hook directories=0
+check_only_install: hook directories=0
+
+
+----------------------------------------------------------------------
+Ran 1 test in 1.101s
+
+FAILED (failures=5)
