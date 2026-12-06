@@ -867,3 +867,39 @@ Validation tails:
 - Workflow YAML parses. Its push and pull_request triggers and SDK pin pass the local assertions.
 
 No staging, commit, publication, tag, or emitter edit occurs in this task.
+
+## 2026-12-05 Packaging and CI reference fixes
+
+The archive checker validates complete directive URIs and rejects interpolation.
+Directives require exact file matches. Directory entries cannot satisfy imports.
+Constant strings and prefixed identifiers resolve before asset validation.
+Unknown, mutable, and parameter-dependent asset expressions fail validation.
+The plugin names its five supported tool assets and treats unknown tool inputs as stale.
+The CI wrapper accepts exit 69 only with BLOCKED_ON_PUBLISH on stdout, no FAILED marker, and empty stderr.
+
+The local hosted rehearsal serves both package archives through an isolated cache.
+Its consumer depends on the downloaded plugin and enables that plugin during analysis.
+The analyzer state stays inside the temporary rehearsal directory.
+The README states the limits of local rehearsal and distinguishes pub.dev resolution.
+Regressions cover complete directives, constants, prefixed identifiers, directories, CI statuses, and an incompatible downloaded plugin.
+The hosted-consumer regression proxies public dependencies to pub.dev and requires network access.
+
+Validation commands use `dart --suppress-analytics` because the sandbox blocks telemetry writes in the home directory.
+Output tails:
+
+- Root `dart analyze --fatal-infos`: exit 0, `No issues found!`.
+- Plugin `dart analyze --fatal-infos`: exit 0, `No issues found!`.
+- Root `dart test`: exit 0, `+21 ~1: All tests passed!`.
+- Plugin `dart test`: exit 0, `+38: All tests passed!`.
+- `python3 -m unittest discover -s test -p 'test*.py'`: exit 0, `Ran 70 tests in 40.021s`, `OK`.
+- Worktree `dart run tool/check_packages.dart`: exit 65, `FAILED: package validation requires exit 0 and zero warnings.`
+- Worktree `dart run tool/check_packages.dart --local-hosted`: exit 65, the same failure tail.
+- Both worktree package checks report the modified README.md as one dirty-tree warning.
+- Copied-tree package check without Git metadata: exit 69, `BLOCKED_ON_PUBLISH: publish monty_analysis before the plugin.`
+- Copied-tree local hosted check: exit 0, `PASSED: both packages pass every dry run with zero warnings.`
+- Both local rehearsals: `Hosted plugin consumer analyze exit 0`, `No issues found!`.
+- Both local rehearsals serve one staged archive download for each package.
+- `bash -n tool/check_packages_ci.sh` and `git diff --check`: exit 0, no output.
+
+The deferred native checker test skips because its native asset is absent.
+No staging, commit, rebase, publication, or emitter edit occurs in this task.

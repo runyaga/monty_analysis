@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:test/test.dart';
 
 import '../tool/check_packages.dart';
@@ -28,6 +30,154 @@ void main() {
       );
     }
   });
+  test('directives validate complete strings and reject interpolation', () {
+    for (final source in [
+      "import 'miss' 'ing.dart';",
+      "export 'miss' 'ing.dart';",
+      "part 'miss' 'ing.dart';",
+      "import 'src/hostgen/hostgen.dart' if (dart.library.io) 'miss' 'ing.dart';",
+      r"import '${name}.dart';",
+      r"export 'src/${name}.dart';",
+    ]) {
+      expect(
+        () => checkArchiveReferences(tool, {'lib/main.dart': source}, archives),
+        throwsStateError,
+        reason: source,
+      );
+    }
+    checkArchiveReferences(tool, {
+      'lib/main.dart': "import 'src/hostgen/' 'hostgen.dart';",
+    }, archives);
+  });
+
+  test('directives require files even when a directory has Dart children', () {
+    expect(
+      () => checkArchiveReferences(
+        tool,
+        {'lib/main.dart': "import 'missing.dart';"},
+        {
+          tool: {
+            'lib/missing.dart',
+            'lib/missing.dart/',
+            'lib/missing.dart/other.dart',
+          },
+        },
+      ),
+      throwsStateError,
+    );
+  });
+
+  test('constant and prefixed asset paths require archived files', () {
+    const prefix =
+        "final assets = Uri.parse('package:monty_analysis/src/hostgen/');";
+    for (final reference in [
+      "const path = 'missing.py'; final value = assets.resolve(path);",
+      "const path = 'missing.py'; final value = rule.assets.resolve(path);",
+      "class Paths { static const path = 'missing.py'; } "
+          "final value = assets.resolve(Paths.path);",
+      "final value = assets.resolve(unknown);",
+      "const path = 'emit.py'; "
+          "void read(String path) { assets.resolve(path); }",
+      "var path = 'emit.py'; path = 'missing.py'; "
+          "final value = assets.resolve(path);",
+      "final value = unknown.resolve('emit.py');",
+      "final value = rule.assets.resolve(switch (name) { "
+          "'config' => '../../../pubspec.yaml', _ => name });",
+      r"final value = assets.resolve('${name}.py');",
+      r"final value = Uri.parse('package:monty_analysis/${name}');",
+    ]) {
+      expect(
+        () => checkArchiveReferences(plugin, {
+          'lib/main.dart': '$prefix\n$reference',
+        }, archives),
+        throwsStateError,
+        reason: reference,
+      );
+    }
+    checkArchiveReferences(plugin, {
+      'lib/main.dart':
+          "$prefix const path = 'emit' '.py'; "
+          "final value = rule.assets.resolve(path);",
+    }, archives);
+    checkArchiveReferences(plugin, {
+      'lib/main.dart':
+          "$prefix class Paths { static const path = 'emit.py'; } "
+          "const path = 'missing.py'; "
+          "final value = assets.resolve(Paths.path);",
+    }, archives);
+    checkArchiveReferences(plugin, {
+      'lib/main.dart':
+          "$prefix final value = assets.resolve(path); "
+          "const path = 'emit' + '.py';",
+    }, archives);
+  });
+
+  test('CI accepts only a clean blocked publication status', () async {
+    for (final sample in [
+      (0, '', '', 0),
+      (
+        69,
+        'BLOCKED_ON_PUBLISH: publish monty_analysis before the plugin.',
+        '',
+        0,
+      ),
+      (69, '', '', 1),
+      (69, '', 'BLOCKED_ON_PUBLISH', 1),
+      (69, 'BLOCKED_ON_PUBLISH\nFAILED: another check', '', 1),
+      (69, 'BLOCKED_ON_PUBLISH', 'unhandled exception', 1),
+      (65, 'BLOCKED_ON_PUBLISH', '', 65),
+    ]) {
+      final result = await Process.run('bash', [
+        'tool/check_packages_ci.sh',
+        'bash',
+        '-c',
+        r'printf "%s\n" "$1"; printf "%s" "$2" >&2; exit "$3"',
+        'fixture',
+        sample.$2,
+        sample.$3,
+        '${sample.$1}',
+      ]);
+      expect(result.exitCode, sample.$4, reason: '$sample: ${result.stderr}');
+    }
+  });
+
+  test('hosted consumer rejects an incompatible downloaded plugin', () async {
+    final hosted = await LocalHostedRehearsal.start();
+    final fixture = Directory('${hosted.temporary.path}/plugin')..createSync();
+    try {
+      File('${fixture.path}/pubspec.yaml')
+          .writeAsStringSync('''name: monty_analysis_plugin
+version: 0.160.0
+environment:
+  sdk: ^3.14.0
+dependencies:
+  analysis_server_plugin: ^0.3.26
+''');
+      Directory('${fixture.path}/lib').createSync();
+      File('${fixture.path}/lib/main.dart').writeAsStringSync(
+        '''import 'package:analysis_server_plugin/plugin.dart';
+import 'package:analysis_server_plugin/registry.dart';
+
+final plugin = MontyPlugin(0);
+class MontyPlugin extends Plugin {
+  MontyPlugin(int required);
+  @override
+  String get name => 'fixture';
+  @override
+  Future<void> register(PluginRegistry registry) async {}
+}
+''',
+      );
+      await hosted.stage(fixture.path);
+      final result = await hosted.analyzeConsumer();
+      expect(hosted.downloads[plugin], greaterThan(0));
+      expect(result.exitCode, isNot(0));
+      expect('${result.stdout}', contains('not_enough_positional_arguments'));
+    } finally {
+      await hosted.close();
+    }
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
   test('relative assets resolve from the installed package directory', () {
     const prefix = """
 final entry = Isolate.resolvePackageUri(
@@ -41,7 +191,7 @@ final assets = entry.resolve('./');
 final tool = assets.resolve('hostgen.dart');
 final spec = entry.resolve(switch (name) {
   'config' => '../../../pubspec.yaml',
-  _ => name,
+  _ => throw StateError('unknown asset'),
 });
 """,
     }, archives);
@@ -66,7 +216,7 @@ final spec = entry.resolve(switch (name) {
 final asset = Uri.parse('package:monty_analysis/src/hostgen/emit.py');
 final config = asset.resolve(switch (name) {
   'config' => '../../../missing.yaml',
-  _ => name,
+  _ => throw StateError('unknown asset'),
 });
 """,
       }, archives),

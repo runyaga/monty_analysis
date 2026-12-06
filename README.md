@@ -121,6 +121,13 @@ It prints each dry-run status and output tail. Publish `monty_analysis` before `
 Every dry run requires exit 0 and zero warnings.
 An absent hosted tool produces `BLOCKED_ON_PUBLISH` and exit 69.
 Other validation failures produce `FAILED` and exit 65, including worktree warnings.
+`dart run tool/check_packages.dart --local-hosted` serves both staged archives through a temporary hosted server.
+The rehearsal uses an isolated pub cache and proxies other packages to pub.dev.
+A consumer depends on the downloaded hosted plugin and enables it in `analysis_options.yaml`.
+The checker runs `dart analyze --fatal-infos` on that consumer and fails on analysis errors.
+The rehearsal does not prove pub.dev publication, server validation, or package availability on pub.dev.
+Its hosted dry runs use the local server. Run the normal checker to test pub.dev resolution.
+
 The root archive excludes `plugin/`.
 Pub also applies this exclusion to plugin dry runs inside the repository.
 The checker uses `GIT_CEILING_DIRECTORIES` for the plugin's worktree check to prevent ancestor ignore rules.

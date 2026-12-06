@@ -40,9 +40,4 @@ jobs:
       - run: python3 -m unittest discover -s test -p 'test*.py'
       - run: python3 test/fixtures/runtime_consumer/verify.py
       - name: Check hosted packages
-        run: |
-          status=0
-          dart run tool/check_packages.dart || status=$?
-          if [ "$status" -ne 0 ] && [ "$status" -ne 69 ]; then
-            exit "$status"
-          fi
+        run: bash tool/check_packages_ci.sh

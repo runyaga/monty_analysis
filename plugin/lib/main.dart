@@ -73,13 +73,25 @@ class _Bindings extends SimpleAstVisitor<void> {
     final root = context.package?.root.path;
     if (unit == null || root == null) return null;
     final paths = unit.file.provider.pathContext;
-    final path = name.startsWith('@monty_analysis/')
-        ? rule.assets.resolve(switch (name) {
-            '@monty_analysis/pubspec.yaml' => '../../../pubspec.yaml',
-            '@monty_analysis/bin/hostgen.dart' => '../../../bin/hostgen.dart',
-            _ => name.substring('@monty_analysis/'.length),
-          }).toFilePath()
-        : paths.join(root, name);
+    final String path;
+    if (name.startsWith('@monty_analysis/')) {
+      final asset = switch (name) {
+        '@monty_analysis/emit.py' => rule.assets.resolve('emit.py'),
+        '@monty_analysis/hostgen.dart' => rule.assets.resolve('hostgen.dart'),
+        '@monty_analysis/manifest.dart' => rule.assets.resolve('manifest.dart'),
+        '@monty_analysis/pubspec.yaml' => rule.assets.resolve(
+          '../../../pubspec.yaml',
+        ),
+        '@monty_analysis/bin/hostgen.dart' => rule.assets.resolve(
+          '../../../bin/hostgen.dart',
+        ),
+        _ => null,
+      };
+      if (asset == null) return null;
+      path = asset.toFilePath();
+    } else {
+      path = paths.join(root, name);
+    }
     final file = unit.file.provider.getFile(path);
     return file.exists ? file.readAsStringSync() : null;
   }

@@ -188,6 +188,21 @@ void main() {
           await fixture.expectStale(source, inline, '@monty_analysis/');
         });
       }
+      test('unknown packaged input reports stale bindings', () async {
+        final source = fixture.prepare(inline);
+        final path = '${fixture.testPackageRootPath}/hostgen.manifest.json';
+        final saved = jsonDecode(
+          fixture.getFile(path).readAsStringSync(),
+        ) as Map<String, dynamic>;
+        (saved['inputs'] as Map<String, dynamic>)['@monty_analysis/unknown'] =
+            sourceHash('missing');
+        fixture.newFile(path, jsonEncode(saved));
+        await fixture.expectStale(
+          source,
+          inline,
+          'inputs @monty_analysis/unknown',
+        );
+      });
       test('missing agreement artifact', () async {
         final source = fixture.prepare(inline);
         fixture.deleteFile(

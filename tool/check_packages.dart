@@ -43,26 +43,15 @@ PublishStatus publishStatus(String name, int code, String output) {
   return PublishStatus.failed;
 }
 
-class _Strings extends RecursiveAstVisitor<void> {
-  final values = <String>[];
-  @override
-  void visitSimpleStringLiteral(SimpleStringLiteral node) =>
-      values.add(node.value);
-  @override
-  void visitSwitchExpression(SwitchExpression node) {
-    for (final branch in node.cases) {
-      branch.expression.accept(this);
-    }
-  }
-}
-
 // Package URIs anchor asset paths, including relative URI resolutions.
 class _ArchiveReferences extends RecursiveAstVisitor<void> {
-  _ArchiveReferences(this.source, this.archives);
+  _ArchiveReferences(this.source, this.archives, this.initializers);
   final Uri source;
   final Map<String, Set<String>> archives;
-  final bindings = <String, Uri>{};
+  final Map<String, Expression?> initializers;
   final references = <Uri>{};
+  final files = <Uri>{};
+  final evaluating = <String>{};
 
   Uri? packaged(String value) {
     final uri = Uri.tryParse(value);
@@ -75,15 +64,98 @@ class _ArchiveReferences extends RecursiveAstVisitor<void> {
     );
   }
 
+  T? binding<T>(String name, T? Function(Expression?) evaluate) {
+    if (!evaluating.add(name)) return null;
+    try {
+      return evaluate(initializers[name]);
+    } finally {
+      evaluating.remove(name);
+    }
+  }
+
+  String? identifier(Expression? expression) => switch (expression) {
+    SimpleIdentifier() => expression.name,
+    PrefixedIdentifier() => expression.toSource(),
+    PropertyAccess() => expression.toSource(),
+    _ => null,
+  };
+
+  bool parameterShadows(Expression expression, String name) {
+    for (
+      AstNode? scope = expression.parent;
+      scope != null;
+      scope = scope.parent
+    ) {
+      final parameters = switch (scope) {
+        FunctionExpression() => scope.parameters,
+        MethodDeclaration() => scope.parameters,
+        ConstructorDeclaration() => scope.parameters,
+        _ => null,
+      };
+      if (parameters?.parameters.any(
+            (parameter) => parameter.name?.lexeme == name.split('.').first,
+          ) ??
+          false) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  Set<String>? strings(Expression? expression) {
+    if (expression is StringLiteral) {
+      final value = expression.stringValue;
+      return value == null ? null : {value};
+    }
+    if (expression is ParenthesizedExpression) {
+      return strings(expression.expression);
+    }
+    final name = identifier(expression);
+    if (name != null) {
+      if (parameterShadows(expression!, name)) return null;
+      return binding(name, strings);
+    }
+    if (expression is SwitchExpression) {
+      final values = <String>{};
+      for (final branch in expression.cases) {
+        if (branch.expression is ThrowExpression) continue;
+        final selected = strings(branch.expression);
+        if (selected == null) return null;
+        values.addAll(selected);
+      }
+      return values.isEmpty ? null : values;
+    }
+    if (expression is BinaryExpression && expression.operator.lexeme == '+') {
+      final left = strings(expression.leftOperand);
+      final right = strings(expression.rightOperand);
+      if (left != null && right != null) {
+        return {
+          for (final a in left)
+            for (final b in right) '$a$b',
+        };
+      }
+    }
+    return null;
+  }
+
   Uri? evaluate(Expression? expression) {
-    if (expression is SimpleIdentifier) return bindings[expression.name];
-    if (expression is PropertyAccess)
-      return bindings[expression.propertyName.name];
+    final identifierName = identifier(expression);
+    if (identifierName != null) {
+      if (parameterShadows(expression!, identifierName)) return null;
+      final key = initializers.containsKey(identifierName)
+          ? identifierName
+          : identifierName.split('.').last;
+      return binding(key, evaluate);
+    }
+    if (expression is ParenthesizedExpression) {
+      return evaluate(expression.expression);
+    }
     if (expression is MethodInvocation) {
       final args = expression.argumentList.arguments;
       final name = expression.methodName.name;
       final argument = args.firstOrNull?.argumentExpression;
-      final value = argument is SimpleStringLiteral ? argument.value : null;
+      final values = strings(argument);
+      final value = values?.length == 1 ? values!.single : null;
       if (name == 'resolvePackageUri' && args.length == 1) {
         return evaluate(args.single.argumentExpression);
       }
@@ -100,43 +172,62 @@ class _ArchiveReferences extends RecursiveAstVisitor<void> {
     return null;
   }
 
-  @override
-  void visitVariableDeclaration(VariableDeclaration node) {
-    final uri = evaluate(node.initializer);
-    if (uri != null) bindings[node.name.lexeme] = uri;
-    super.visitVariableDeclaration(node);
+  void directive(StringLiteral literal) {
+    final value = literal.stringValue;
+    require(value != null, '$source has an interpolated directive URI');
+    final uri = packaged(value!);
+    require(uri != null, '$source has an invalid directive URI: $value');
+    files.add(source.resolveUri(uri!));
   }
 
   @override
   void visitSimpleStringLiteral(SimpleStringLiteral node) {
-    final uri = Uri.tryParse(node.value);
-    if (uri?.scheme == 'package' && !node.value.endsWith('/'))
-      references.add(packaged(node.value)!);
-    if ((node.parent is UriBasedDirective || node.parent is Configuration) &&
-        uri != null &&
-        !uri.hasScheme) {
-      references.add(source.resolveUri(uri));
-    }
+    // Adjacent strings are checked as a complete literal.
+    if (node.parent is! AdjacentStrings) packageLiteral(node);
     super.visitSimpleStringLiteral(node);
   }
 
   @override
+  void visitAdjacentStrings(AdjacentStrings node) {
+    packageLiteral(node);
+    super.visitAdjacentStrings(node);
+  }
+
+  void packageLiteral(StringLiteral node) {
+    final value = node.stringValue;
+    if (value != null && value.startsWith('package:')) {
+      final uri = packaged(value);
+      require(uri != null, '$source has an invalid package URI: $value');
+      references.add(uri!);
+    }
+  }
+
+  @override
   void visitMethodInvocation(MethodInvocation node) {
-    if (node.methodName.name == 'resolve') {
-      final base = evaluate(node.target);
-      if (base != null && base.scheme == 'archive') {
-        final strings = _Strings();
-        node.argumentList.accept(strings);
-        for (final value in strings.values.where((s) => !s.startsWith('@'))) {
-          references.add(base.resolve(value));
-        }
+    final name = node.methodName.name;
+    if (name == 'resolve' ||
+        (name == 'parse' && node.target?.toSource() == 'Uri')) {
+      final args = node.argumentList.arguments;
+      final values = args.length == 1
+          ? strings(args.single.argumentExpression)
+          : null;
+      require(values != null, '$source cannot evaluate asset reference: $node');
+      if (name == 'resolve') {
+        final base = evaluate(node.target);
+        require(base != null, '$source cannot evaluate asset base: $node');
+        references.addAll(values!.map(base!.resolve));
+      } else {
+        references.addAll(values!.map((value) => packaged(value)!));
       }
     }
     super.visitMethodInvocation(node);
   }
 
   void validate() {
-    for (final uri in references.where((uri) => uri.scheme == 'archive')) {
+    for (final uri in {
+      ...references,
+      ...files,
+    }.where((uri) => uri.scheme == 'archive')) {
       final segments = uri.pathSegments;
       if (segments.isEmpty) continue;
       final paths = archives[segments.first];
@@ -146,12 +237,37 @@ class _ArchiveReferences extends RecursiveAstVisitor<void> {
       );
       final path = segments.skip(1).join('/');
       require(
-        paths!.contains(path) ||
-            paths.any((p) => p.startsWith('$path/')) ||
-            (path.endsWith('/') && paths.any((p) => p.startsWith(path))),
+        (!path.endsWith('/') &&
+                paths!.contains(path) &&
+                !paths.any((entry) => entry.startsWith('$path/'))) ||
+            (!files.contains(uri) &&
+                path.endsWith('/') &&
+                paths!.any((p) => p.startsWith(path))),
         '$source references missing archive path $uri ($path)',
       );
     }
+  }
+}
+
+class _Initializers extends RecursiveAstVisitor<void> {
+  _Initializers(this.values);
+  final Map<String, Expression?> values;
+
+  @override
+  void visitVariableDeclaration(VariableDeclaration node) {
+    if (node.initializer case final initializer?) {
+      final name = node.name.lexeme;
+      final declaration = node.parent as VariableDeclarationList;
+      final value = declaration.isConst || declaration.isFinal
+          ? initializer
+          : null;
+      values[name] = values.containsKey(name) ? null : value;
+      final owner = node.thisOrAncestorOfType<ClassDeclaration>();
+      if (node.parent?.parent is FieldDeclaration && owner != null) {
+        values['${owner.namePart.typeName.lexeme}.$name'] = value;
+      }
+    }
+    super.visitVariableDeclaration(node);
   }
 }
 
@@ -164,25 +280,44 @@ void checkArchiveReferences(
     (entry) => entry.key.endsWith('.dart'),
   )) {
     final source = Uri.parse('archive:/$name/${entry.key}');
-    final visitor = _ArchiveReferences(source, archives);
-    final unit = parseString(content: entry.value, path: entry.key).unit;
+    final parsed = parseString(
+      content: entry.value,
+      path: entry.key,
+      throwIfDiagnostics: false,
+    );
+    require(
+      parsed.errors.isEmpty,
+      '$source has invalid Dart: ${parsed.errors}',
+    );
+    final unit = parsed.unit;
+    final initializers = <String, Expression?>{};
+    unit.accept(_Initializers(initializers));
+    final visitor = _ArchiveReferences(source, archives, initializers);
+    for (final directive in unit.directives.whereType<UriBasedDirective>()) {
+      visitor.directive(directive.uri);
+      if (directive is NamespaceDirective) {
+        for (final configuration in directive.configurations) {
+          visitor.directive(configuration.uri);
+        }
+      }
+    }
     unit.accept(visitor);
     visitor.validate();
   }
 }
 
-class _LocalHosted {
-  _LocalHosted(this.server);
+class LocalHostedRehearsal {
+  LocalHostedRehearsal(this.server);
   final HttpServer server;
   final client = HttpClient();
   final temporary = Directory.systemTemp.createTempSync('monty-local-pub-');
-  Map<String, Object?>? version;
-  List<int>? archive;
-  var downloads = 0;
+  final versions = <String, Map<String, Object?>>{};
+  final archives = <String, List<int>>{};
+  final downloads = <String, int>{};
   String get url => 'http://localhost:${server.port}';
 
-  static Future<_LocalHosted> start() async {
-    final hosted = _LocalHosted(
+  static Future<LocalHostedRehearsal> start() async {
+    final hosted = LocalHostedRehearsal(
       await HttpServer.bind(InternetAddress.loopbackIPv4, 0),
     );
     hosted.server.listen(hosted.handle);
@@ -190,7 +325,9 @@ class _LocalHosted {
   }
 
   Future<void> stage(String directory) async {
-    final file = File('${temporary.path}/monty_analysis.tar.gz');
+    final spec = pubspec(directory);
+    final name = spec['name'] as String;
+    final file = File('${temporary.path}/$name.tar.gz');
     final result = await Process.run('tar', [
       '-czf',
       file.path,
@@ -202,33 +339,37 @@ class _LocalHosted {
       result.exitCode == 0,
       'Cannot create local hosted archive: ${result.stderr}',
     );
-    archive = file.readAsBytesSync();
-    version = {
+    final archive = file.readAsBytesSync();
+    archives[name] = archive;
+    versions[name] = {
       'version': '0.160.0',
-      'pubspec': jsonDecode(jsonEncode(pubspec(directory))),
-      'archive_url': '$url/archives/monty_analysis-0.160.0.tar.gz',
-      'archive_sha256': sha256.convert(archive!).toString(),
+      'pubspec': jsonDecode(jsonEncode(spec)),
+      'archive_url': '$url/archives/$name-0.160.0.tar.gz',
+      'archive_sha256': sha256.convert(archive).toString(),
       'published': '2026-12-05T00:00:00Z',
     };
   }
 
   Future<void> handle(HttpRequest request) async {
     try {
-      if (request.uri.path == '/api/packages/monty_analysis' &&
-          version != null) {
+      final name = request.uri.pathSegments.last.replaceFirst(
+        RegExp(r'-0\.160\.0\.tar\.gz$'),
+        '',
+      );
+      final version = versions[name];
+      if (request.uri.path == '/api/packages/$name' && version != null) {
         request.response.headers.contentType = ContentType.json;
         request.response.write(
           jsonEncode({
-            'name': 'monty_analysis',
+            'name': name,
             'latest': version,
             'versions': [version],
           }),
         );
-      } else if (request.uri.path ==
-              '/archives/monty_analysis-0.160.0.tar.gz' &&
-          archive != null) {
-        downloads++;
-        request.response.add(archive!);
+      } else if (request.uri.path == '/archives/$name-0.160.0.tar.gz' &&
+          archives.containsKey(name)) {
+        downloads.update(name, (count) => count + 1, ifAbsent: () => 1);
+        request.response.add(archives[name]!);
       } else {
         final upstream = await client.getUrl(
           Uri.parse('https://pub.dev').resolveUri(request.uri),
@@ -245,6 +386,44 @@ class _LocalHosted {
     }
   }
 
+  Future<ProcessResult> analyzeConsumer() async {
+    final consumer = Directory('${temporary.path}/consumer')..createSync();
+    File('${consumer.path}/pubspec.yaml')
+        .writeAsStringSync('''name: hosted_consumer
+environment:
+  sdk: ^3.14.0
+dependencies:
+  monty_analysis_plugin: 0.160.0
+''');
+    File('${consumer.path}/analysis_options.yaml').writeAsStringSync('''plugins:
+  monty_analysis_plugin: 0.160.0
+''');
+    File('${consumer.path}/main.dart')
+        .writeAsStringSync('''import 'package:monty_analysis_plugin/main.dart';
+
+final plugin = MontyPlugin();
+''');
+    final environment = {
+      'PUB_HOSTED_URL': url,
+      'PUB_CACHE': '${temporary.path}/cache',
+      'ANALYZER_STATE_LOCATION_OVERRIDE': '${temporary.path}/analyzer-state',
+      'DART_DATA_HOME': '${temporary.path}/dart-data',
+    };
+    final get = await Process.run(
+      Platform.resolvedExecutable,
+      ['--suppress-analytics', 'pub', 'get'],
+      workingDirectory: consumer.path,
+      environment: environment,
+    );
+    if (get.exitCode != 0) return get;
+    return Process.run(
+      Platform.resolvedExecutable,
+      ['--suppress-analytics', 'analyze', '--fatal-infos'],
+      workingDirectory: consumer.path,
+      environment: environment,
+    );
+  }
+
   Future<void> close() async {
     await server.close(force: true);
     client.close(force: true);
@@ -258,7 +437,7 @@ Future<void> main(List<String> arguments) async {
     'Usage: dart run tool/check_packages.dart [--local-hosted]',
   );
   final local = arguments.contains('--local-hosted')
-      ? await _LocalHosted.start()
+      ? await LocalHostedRehearsal.start()
       : null;
   try {
     await _checkPackages(local);
@@ -267,7 +446,7 @@ Future<void> main(List<String> arguments) async {
   }
 }
 
-Future<void> _checkPackages(_LocalHosted? local) async {
+Future<void> _checkPackages(LocalHostedRehearsal? local) async {
   final archives = <String, Set<String>>{};
   final sources = <String, Map<String, String>>{};
   final environment = <String, String>{
@@ -384,6 +563,7 @@ Future<void> _checkPackages(_LocalHosted? local) async {
       parents.add(match[2]!);
       paths.add(parents.join('/'));
     }
+    paths.removeWhere((path) => !File('$directory/$path').existsSync());
     require(paths.isNotEmpty, '$name has no published file list');
     for (final path in [
       'pubspec.yaml',
@@ -441,7 +621,7 @@ Future<void> _checkPackages(_LocalHosted? local) async {
         target.parent.createSync(recursive: true);
         source.copySync(target.path);
       }
-      if (directory == root && local != null) await local.stage(staged.path);
+      if (local != null) await local.stage(staged.path);
       final hosted = await Process.run(
         Platform.resolvedExecutable,
         ['--suppress-analytics', 'pub', 'publish', '--dry-run'],
@@ -469,13 +649,23 @@ Future<void> _checkPackages(_LocalHosted? local) async {
     }
   }
   if (local != null) {
-    require(
-      local.downloads > 0,
-      'Plugin did not fetch the staged tool archive',
+    final consumer = await local.analyzeConsumer();
+    stdout.writeln('Hosted plugin consumer analyze exit ${consumer.exitCode}');
+    stdout.write(consumer.stdout);
+    stderr.write(consumer.stderr);
+    record(
+      'Hosted plugin consumer',
+      consumer.exitCode == 0 ? PublishStatus.passed : PublishStatus.failed,
     );
-    stdout.writeln(
-      'Local hosted rehearsal served ${local.downloads} staged archive download(s).',
-    );
+    for (final name in ['monty_analysis', 'monty_analysis_plugin']) {
+      require(
+        (local.downloads[name] ?? 0) > 0,
+        'Consumer did not fetch the staged $name archive',
+      );
+      stdout.writeln(
+        'Local hosted rehearsal served ${local.downloads[name]} $name archive download(s).',
+      );
+    }
   }
   exitCode = packageCheckExitCode(statuses);
   stdout.writeln(
