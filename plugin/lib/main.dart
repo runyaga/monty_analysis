@@ -1,6 +1,4 @@
 import 'dart:convert';
-import 'dart:isolate';
-import 'dart:io' as io;
 
 import 'package:analysis_server_plugin/plugin.dart';
 import 'package:analysis_server_plugin/registry.dart';
@@ -14,6 +12,7 @@ import 'package:analyzer/file_system/file_system.dart';
 import 'package:yaml/yaml.dart';
 
 import 'package:monty_analysis/src/hostgen/manifest.dart';
+import 'package:monty_analysis/src/package_asset.dart';
 
 final plugin = MontyPlugin();
 
@@ -24,21 +23,23 @@ class MontyPlugin extends Plugin {
   @override
   Future<void> register(PluginRegistry registry) async {
     final assets = <String, Uri>{
-      '@monty_analysis/emit.py': (await Isolate.resolvePackageUri(
-        Uri.parse('package:monty_analysis/src/hostgen/emit.py'),
-      ))!,
-      '@monty_analysis/hostgen.dart': (await Isolate.resolvePackageUri(
-        Uri.parse('package:monty_analysis/src/hostgen/hostgen.dart'),
-      ))!,
-      '@monty_analysis/manifest.dart': (await Isolate.resolvePackageUri(
-        Uri.parse('package:monty_analysis/src/hostgen/manifest.dart'),
-      ))!,
-      '@monty_analysis/pubspec.yaml': (await Isolate.resolvePackageUri(
-        Uri.parse('package:monty_analysis/src/hostgen/emit.py'),
-      ))!.resolve('../../../pubspec.yaml'),
-      '@monty_analysis/bin/hostgen.dart': (await Isolate.resolvePackageUri(
-        Uri.parse('package:monty_analysis/src/hostgen/emit.py'),
-      ))!.resolve('../../../bin/hostgen.dart'),
+      '@monty_analysis/emit.py': (await packageAssetFile('src/hostgen/emit.py'))
+          .uri,
+      '@monty_analysis/hostgen.dart': (await packageAssetFile(
+        'src/hostgen/hostgen.dart',
+      )).uri,
+      '@monty_analysis/manifest.dart': (await packageAssetFile(
+        'src/hostgen/manifest.dart',
+      )).uri,
+      '@monty_analysis/package_asset.dart': (await packageAssetFile(
+        'src/package_asset.dart',
+      )).uri,
+      '@monty_analysis/pubspec.yaml': (await packageAssetFile(
+        '../pubspec.yaml',
+      )).uri,
+      '@monty_analysis/bin/hostgen.dart': (await packageAssetFile(
+        '../bin/hostgen.dart',
+      )).uri,
     };
     registry.registerWarningRule(MontyBindings(assets));
   }
@@ -90,7 +91,7 @@ class _Bindings extends SimpleAstVisitor<void> {
     if (name.startsWith('@monty_analysis/')) {
       final asset = rule.assets[name];
       if (asset == null) return null;
-      resolvedPath = io.File.fromUri(asset).path;
+      resolvedPath = asset.toFilePath();
     } else {
       resolvedPath = paths.join(root, name);
     }
@@ -111,10 +112,13 @@ class _Bindings extends SimpleAstVisitor<void> {
         switch (child) {
           case Folder():
             walk(child);
-          case File():
+          default:
             if (child.path.endsWith('.dart') &&
                 !child.path.endsWith('.g.dart') &&
-                child.readAsStringSync().contains('@PythonStubs')) {
+                provider
+                    .getFile(child.path)
+                    .readAsStringSync()
+                    .contains('@PythonStubs')) {
               found.add(
                 paths.relative(child.path, from: root).replaceAll(r'\', '/'),
               );

@@ -54,6 +54,7 @@ dart_monty:
         'bin/hostgen.dart',
         'lib/src/hostgen/hostgen.dart',
         'lib/src/hostgen/manifest.dart',
+        'lib/src/package_asset.dart',
         'lib/src/hostgen/emit.py',
         'pubspec.yaml',
       ]) {
@@ -147,6 +148,7 @@ ${inline ? '' : '      library: lib/sample.dart\n      stubs: stubs/sample.pyi'}
         '@monty_analysis/emit.py': 'tool/lib/src/hostgen/emit.py',
         '@monty_analysis/hostgen.dart': 'tool/lib/src/hostgen/hostgen.dart',
         '@monty_analysis/manifest.dart': 'tool/lib/src/hostgen/manifest.dart',
+        '@monty_analysis/package_asset.dart': 'tool/lib/src/package_asset.dart',
         '@monty_analysis/pubspec.yaml': 'tool/pubspec.yaml',
         '@monty_analysis/bin/hostgen.dart': 'tool/bin/hostgen.dart',
       };

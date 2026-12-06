@@ -931,3 +931,31 @@ Output tails:
 
 The deferred native checker test skips because its native asset is absent.
 The hosted plugin dry run requires monty_analysis on pub.dev.
+
+## 2026-12-05: Literal package asset helper
+
+Published package assets use `packageAssetFile` and `packageAssetDirectory` from `lib/src/package_asset.dart`.
+Each asset call requires one string literal relative to the installed package lib directory.
+The archive checker requires an exact file or a directory with archived children.
+Direct file constructors, directory constructors, URI resolution, package resolution, and script access fail outside the helper.
+Tear-offs fail with file and line diagnostics. Expression evaluation and asset provenance tracking are absent.
+The helper also contains consumer workspace file operations. Hostgen and the plugin hash the helper as a tool input.
+Regressions cover renamed tear-offs, directory reads, computed arguments, missing files, wrong entry types, and direct package resolution.
+Hostgen CLI fixtures cover helper identity changes and compiled invocation.
+
+Acceptance commands run from a copy without Git metadata, dependency caches, or build outputs.
+The plugin uses its local dependency override for analysis and tests.
+Hosted dry runs use staged package files without that override.
+Commands use `dart --suppress-analytics`.
+Output tails:
+
+- Root `dart analyze --fatal-infos`: exit 0, `No issues found!`.
+- Plugin `dart analyze --fatal-infos`: exit 0, `No issues found!`.
+- Root `dart test --reporter expanded`: exit 0, `00:23 +23 ~1: All tests passed!`.
+- Plugin `dart test --reporter expanded`: exit 0, `00:01 +38: All tests passed!`.
+- `dart run tool/check_packages.dart`: exit 69, `BLOCKED_ON_PUBLISH: publish monty_analysis before the plugin.`
+- Both archive scans pass. Both worktree dry runs and the root hosted dry run report zero warnings.
+- `python3 -m unittest discover -s test -p 'test*.py'`: exit 0, `Ran 84 tests`, `OK (skipped=1)`.
+
+The native checker Dart test skips because its asset is absent.
+The hosted plugin dry run requires monty_analysis on pub.dev.

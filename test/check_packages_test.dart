@@ -19,16 +19,13 @@ void main() {
     },
     plugin: {'lib/main.dart'},
   };
-  test('archive references include imports and package assets', () {
-    for (final source in [
-      "import 'missing.dart';",
-      "final asset = Uri.parse('package:monty_analysis/src/literal_check/rule.dart');",
-    ]) {
-      expect(
-        () => checkArchiveReferences(tool, {'lib/main.dart': source}, archives),
-        throwsStateError,
-      );
-    }
+  test('archive references reject missing imports', () {
+    expect(
+      () => checkArchiveReferences(tool, {
+        'lib/main.dart': "import 'missing.dart';",
+      }, archives),
+      throwsStateError,
+    );
   });
   test('directives validate complete strings and reject interpolation', () {
     for (final source in [
@@ -67,168 +64,121 @@ void main() {
     );
   });
 
-  test(
-    'asset paths reject expressions even when constants contain valid paths',
-    () {
-      const prefix =
-          "final assets = Uri.parse('package:monty_analysis/src/hostgen/');";
-      for (final reference in [
-        "const path = 'missing.py'; final value = assets.resolve(path);",
-        "const path = 'emit.py'; final value = assets.resolve(path);",
-        "const path = 'missing.py'; final value = rule.assets.resolve(path);",
-        "class Paths { static const path = 'missing.py'; } "
-            "final value = assets.resolve(Paths.path);",
-        "final value = assets.resolve(unknown);",
-        "const path = 'emit.py'; "
-            "void read(String path) { assets.resolve(path); }",
-        "var path = 'emit.py'; path = 'missing.py'; "
-            "final value = assets.resolve(path);",
-        "final value = unknown.resolve('emit.py');",
-        "final value = rule.assets.resolve(switch (name) { "
-            "'config' => '../../../pubspec.yaml', _ => name });",
-        r"final value = assets.resolve('${name}.py');",
-        r"final value = Uri.parse('package:monty_analysis/${name}');",
-      ]) {
-        expect(
-          () => checkArchiveReferences(plugin, {
-            'lib/main.dart': '$prefix\n$reference',
-          }, archives),
-          throwsStateError,
-          reason: reference,
-        );
-      }
-      checkArchiveReferences(plugin, {
-        'lib/main.dart':
-            "final value = Uri.parse('package:monty_analysis/src/hostgen/')"
-            ".resolve('emit' '.py');",
-      }, archives);
-    },
-  );
-
-  test('uninitialized locals cannot borrow an outer constant', () {
-    const source = """
-const path = 'emit.py';
-void read() {
-  String path;
-  path = 'missing.py';
-  Uri.parse('package:monty_analysis/src/hostgen/').resolve(path);
-}
-""";
-    expect(
-      () => checkArchiveReferences(plugin, {'lib/main.dart': source}, archives),
-      throwsA(
-        isA<StateError>().having(
-          (error) => error.message,
-          'diagnostic',
-          allOf(
-            contains('lib/main.dart:5'),
-            contains('path'),
-            contains('string literal'),
-          ),
-        ),
-      ),
-    );
-  });
-
-  test('resolveUri rejects unchecked and computed URI arguments', () {
-    for (final argument in [
-      "Uri.parse('missing.py')",
-      'unknown',
-      "'emit.py' + ''",
-      "('emit.py')",
-      r"'${name}.py'",
-    ]) {
-      final source =
-          "final value = Uri.parse('package:monty_analysis/src/hostgen/')"
-          '.resolveUri($argument);';
-      expect(
-        () =>
-            checkArchiveReferences(plugin, {'lib/main.dart': source}, archives),
-        throwsA(
-          isA<StateError>().having(
-            (error) => error.message,
-            'diagnostic',
-            allOf(contains('lib/main.dart:1'), contains(argument)),
-          ),
-        ),
-      );
-    }
-    expect(
-      () => checkArchiveReferences(plugin, {
-        'lib/main.dart':
-            "final value = Uri.parse('package:monty_analysis/src/hostgen/')"
-            ".resolveUri('missing.py');",
-      }, archives),
-      throwsStateError,
-    );
-  });
-
-  test('unknown calls on asset bases fail even with literal arguments', () {
+  test('helpers require literal paths and matching archive entry types', () {
     for (final call in [
-      "assets.replace(path: 'missing.py')",
-      "assets.unknownUri('missing.py')",
-      "alias.unknownUri('emit.py')",
-      "assets..unknownUri('emit.py')",
-      "Uri.parse('package:monty_analysis/src/hostgen/').unknownUri('emit.py')",
-    ]) {
-      final source =
-          "final assets = Uri.parse('package:monty_analysis/src/hostgen/');\n"
-          'final alias = assets;\nvoid read() { $call; }';
-      expect(
-        () =>
-            checkArchiveReferences(plugin, {'lib/main.dart': source}, archives),
-        throwsA(
-          isA<StateError>().having(
-            (error) => error.message,
-            'diagnostic',
-            allOf(
-              contains('lib/main.dart:3'),
-              contains('unsupported call on asset base'),
-            ),
-          ),
-        ),
-        reason: call,
-      );
-    }
-  });
-
-  test('path constructors require literal arguments', () {
-    for (final expression in [
-      'File(path)',
-      'Directory(path)',
-      'Uri(path: path)',
-      "Uri.parse('emit.py', 0)",
-      "File('emit.py', path)",
-      "new File(path)",
-      "new Directory(path)",
-      "new Uri(path: path)",
-      r"File('${name}.py')",
+      "packageAssetFile(path)",
+      "packageAssetFile('src/hostgen/missing.py')",
+      "packageAssetFile('src/hostgen')",
+      "packageAssetFile('src/hostgen/')",
+      "packageAssetFile('src/hostgen/emit.py/')",
+      "packageAssetFile('../../monty_analysis_plugin/lib/main.dart')",
+      "packageAssetDirectory('src/hostgen/emit.py')",
+      "packageAssetDirectory('missing')",
+      "packageAssetFile()",
+      "packageAssetFile('src/hostgen/emit.py', 'extra')",
+      "packageAssetFile(path: 'src/hostgen/emit.py')",
+      r"packageAssetFile('src/${name}.py')",
+      "packageAssetFile('../pubspec.yaml' + '')",
+      "packageAssetFile('/lib/src/hostgen/emit.py')",
+      "packageAssetFile('package:monty_analysis/src/hostgen/emit.py')",
     ]) {
       expect(
         () => checkArchiveReferences(plugin, {
-          'lib/main.dart': 'final value = $expression;',
+          'lib/main.dart': 'void read() {\n  $call;\n}',
         }, archives),
         throwsA(
           isA<StateError>().having(
             (error) => error.message,
             'diagnostic',
-            contains('lib/main.dart:1'),
+            contains('lib/main.dart:2'),
+          ),
+        ),
+        reason: call,
+      );
+    }
+    checkArchiveReferences(plugin, {
+      'lib/main.dart': """
+Future<void> read() async {
+  await packageAssetFile('src/hostgen/emit' '.py');
+  await assets.packageAssetFile('../pubspec.yaml');
+  await packageAssetDirectory('src/hostgen');
+  await packageAssetDirectory('src/hostgen/');
+}
+""",
+    }, archives);
+  });
+
+  test('direct asset APIs and renamed tear-offs fail with file and line', () {
+    for (final expression in [
+      "final f = (await Isolate.resolvePackageUri(Uri.parse('package:monty_analysis/src/hostgen/emit.py')))!.resolve; f('missing.py')",
+      "File.fromUri(Uri.parse('package:monty_analysis/src/hostgen/')).readAsStringSync()",
+      "Isolate.resolvePackageUri(Uri.parse('package:monty_analysis/src/hostgen/emit.py'))",
+      "final f = Uri.parse('package:monty_analysis/src/hostgen/').resolve; f('missing.py')",
+      "final f = uri.resolveUri; f(other)",
+      "final f = Isolate.resolvePackageUri; f(other)",
+      "final f = File.new; f('missing.py')",
+      "final f = io.File.fromUri; f(other)",
+      "final f = Directory.new; f('missing')",
+      "final f = Platform.script",
+      "io.File('anything')",
+      "new File('anything')",
+      "Directory('anything')",
+      "final f = packageAssetFile; f('src/hostgen/emit.py')",
+      "final f = assets.packageAssetDirectory; f('src/hostgen')",
+    ]) {
+      expect(
+        () => checkArchiveReferences(plugin, {
+          'lib/main.dart': 'Future<void> read() async {\n  $expression;\n}',
+        }, archives),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'diagnostic',
+            contains('lib/main.dart:2'),
           ),
         ),
         reason: expression,
       );
     }
-    for (final expression in [
-      "Uri(path: 'file' '.py')",
-      "File('file' '.py')",
-      "Directory('dir' '/')",
-    ]) {
-      checkArchiveReferences(
-        plugin,
-        {'lib/main.dart': 'final value = $expression;'},
-        {
-          plugin: {'lib/file.py', 'lib/dir/file.py'},
-        },
+  });
+
+  test('helper calls inside the helper also require literal paths', () {
+    expect(
+      () => checkArchiveReferences(tool, {
+        'lib/src/package_asset.dart':
+            'void read(String path) { packageAssetFile(path); }',
+      }, archives),
+      throwsStateError,
+    );
+  });
+
+  test('type aliases cannot hide direct file access', () {
+    expect(
+      () => checkArchiveReferences(plugin, {
+        'lib/main.dart': 'library;\ntypedef LocalFile = io.File;',
+      }, archives),
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'diagnostic',
+          contains('lib/main.dart:2'),
+        ),
+      ),
+    );
+  });
+
+  test('only the root asset helper can use direct asset APIs', () {
+    const source = "final f = File.fromUri; final d = Directory.new;";
+    checkArchiveReferences(tool, {
+      'lib/src/package_asset.dart': source,
+    }, archives);
+    for (final name in [tool, plugin]) {
+      expect(
+        () => checkArchiveReferences(name, {
+          name == tool ? 'lib/other.dart' : 'lib/src/package_asset.dart':
+              source,
+        }, archives),
+        throwsStateError,
       );
     }
   });
@@ -299,44 +249,6 @@ class MontyPlugin extends Plugin {
     }
   }, timeout: const Timeout(Duration(minutes: 2)));
 
-  test('inline installed package bases resolve literal relative assets', () {
-    const base =
-        "(await Isolate.resolvePackageUri("
-        "Uri.parse('package:monty_analysis/src/hostgen/emit.py')))!";
-    checkArchiveReferences(plugin, {
-      'lib/main.dart':
-          "Future<void> read() async {\n"
-          "$base.resolve('hostgen.dart');\n"
-          "$base.resolve('../../../pubspec.yaml');\n}",
-    }, archives);
-    for (final missing in [
-      '../literal_check/driver.dart',
-      '../../../native/check_only/assets.json',
-      '../../../missing.yaml',
-    ]) {
-      expect(
-        () => checkArchiveReferences(plugin, {
-          'lib/main.dart':
-              "Future<void> read() async { $base.resolve('$missing'); }",
-        }, archives),
-        throwsStateError,
-      );
-    }
-  });
-  test('archive references reject excluded switch-selected assets', () {
-    expect(
-      () => checkArchiveReferences(tool, {
-        'lib/main.dart': """
-final asset = Uri.parse('package:monty_analysis/src/hostgen/emit.py');
-final config = asset.resolve(switch (name) {
-  'config' => '../../../missing.yaml',
-  _ => throw StateError('unknown asset'),
-});
-""",
-      }, archives),
-      throwsStateError,
-    );
-  });
   test('success requires exit zero and an explicit zero warning count', () {
     expect(
       publishStatus(tool, 0, 'Package has 0 warnings.'),
