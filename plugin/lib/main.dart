@@ -23,25 +23,25 @@ class MontyPlugin extends Plugin {
   @override
   Future<void> register(PluginRegistry registry) async {
     final assets = <String, String Function()>{
-      '@monty_analysis/emit.py': (await packageAssetFile('src/hostgen/emit.py'))
-          .readAsStringSync,
+      '@monty_analysis/emit.py': (await packageAssetFile(
+        'lib/src/hostgen/emit.py',
+      )).readAsStringSync,
       '@monty_analysis/hostgen.dart': (await packageAssetFile(
-        'src/hostgen/hostgen.dart',
+        'lib/src/hostgen/hostgen.dart',
       )).readAsStringSync,
       '@monty_analysis/manifest.dart': (await packageAssetFile(
-        'src/hostgen/manifest.dart',
+        'lib/src/hostgen/manifest.dart',
       )).readAsStringSync,
       '@monty_analysis/package_asset.dart': (await packageAssetFile(
-        'src/package_asset.dart',
+        'lib/src/package_asset.dart',
       )).readAsStringSync,
       '@monty_analysis/workspace_io.dart': (await packageAssetFile(
-        'src/workspace_io.dart',
+        'lib/src/workspace_io.dart',
       )).readAsStringSync,
-      '@monty_analysis/pubspec.yaml': (await packageAssetFile(
-        '../pubspec.yaml',
-      )).readAsStringSync,
+      '@monty_analysis/pubspec.yaml': (await packageAssetFile('pubspec.yaml'))
+          .readAsStringSync,
       '@monty_analysis/bin/hostgen.dart': (await packageAssetFile(
-        '../bin/hostgen.dart',
+        'bin/hostgen.dart',
       )).readAsStringSync,
     };
     registry.registerWarningRule(MontyBindings(assets));

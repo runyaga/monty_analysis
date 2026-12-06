@@ -111,24 +111,24 @@ String artifactPath(Map<String, Object?> job, String suffix) {
 }
 
 Future<void> main(List<String> arguments) async {
-  final emitter = await packageAssetFile('src/hostgen/emit.py');
+  final emitter = await packageAssetFile('lib/src/hostgen/emit.py');
   final toolInputs = {
     '@monty_analysis/emit.py': emitter,
     '@monty_analysis/hostgen.dart': await packageAssetFile(
-      'src/hostgen/hostgen.dart',
+      'lib/src/hostgen/hostgen.dart',
     ),
     '@monty_analysis/manifest.dart': await packageAssetFile(
-      'src/hostgen/manifest.dart',
+      'lib/src/hostgen/manifest.dart',
     ),
     '@monty_analysis/package_asset.dart': await packageAssetFile(
-      'src/package_asset.dart',
+      'lib/src/package_asset.dart',
     ),
     '@monty_analysis/workspace_io.dart': await packageAssetFile(
-      'src/workspace_io.dart',
+      'lib/src/workspace_io.dart',
     ),
-    '@monty_analysis/pubspec.yaml': await packageAssetFile('../pubspec.yaml'),
+    '@monty_analysis/pubspec.yaml': await packageAssetFile('pubspec.yaml'),
     '@monty_analysis/bin/hostgen.dart': await packageAssetFile(
-      '../bin/hostgen.dart',
+      'bin/hostgen.dart',
     ),
   };
   const optionalInputs = {'pubspec.lock', 'lib/host_authoring.dart'};
@@ -332,7 +332,11 @@ Future<void> main(List<String> arguments) async {
           : digest(path),
     for (final entry in toolInputs.entries)
       entry.key: sha256
-          .convert(utf8.encode(entry.value.readAsStringSync().replaceAll('\r\n', '\n')))
+          .convert(
+            utf8.encode(
+              entry.value.readAsStringSync().replaceAll('\r\n', '\n'),
+            ),
+          )
           .toString(),
   };
   final process = await Process.start(

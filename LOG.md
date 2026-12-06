@@ -1014,3 +1014,36 @@ Output tails:
 The native checker Dart test skips because its asset is absent.
 The Python runtime-consumer test skips because its external runtime checkout is absent.
 The hosted plugin dry run requires monty_analysis on pub.dev.
+
+## 2026-12-06: Literal asset paths and resolved hosted files
+
+The asset helper and archive checker share `isValidPackageAssetPath` in `lib/src/package_asset.dart`.
+Asset paths name files from the package root.
+Hostgen and the plugin use root-relative paths for source files, the pubspec, and the executable.
+The validator rejects percent signs, backslashes, dot segments, empty segments, absolute paths, and URI transformations.
+The checker requires hosted directive targets to exist in the staged package configuration.
+Staged `dart pub get` resolves dependency files for both package modes.
+Default resolution uses a temporary override for the staged root package.
+The override disappears before hosted publication checks.
+Local hosted archives contain package files before dependency resolution creates caches.
+Regressions cover encoded separators, traversal, backslashes, missing hosted files, directory targets, and package configuration roots.
+
+Acceptance commands run from a copy without Git metadata, dependency caches, or build outputs.
+The copy includes tracked native sources and the native asset manifest.
+The plugin uses its local dependency override for analysis and tests.
+Commands use `dart --suppress-analytics`.
+Output tails:
+
+- Root `dart analyze --fatal-infos`: exit 0, `No issues found!`.
+- Plugin `dart analyze --fatal-infos`: exit 0, `No issues found!`.
+- Root `dart test --reporter expanded`: exit 0, `00:26 +32 ~1: All tests passed!`.
+- Plugin `dart test --reporter expanded`: exit 0, `00:01 +38: All tests passed!`.
+- `dart run tool/check_packages.dart`: exit 69, `BLOCKED_ON_PUBLISH: publish monty_analysis before the plugin.`
+- Both archive scans pass. Both worktree dry runs and the root hosted dry run report zero warnings.
+- `dart run tool/check_packages.dart --local-hosted`: exit 0, `PASSED: both packages pass every dry run with zero warnings.`
+- The hosted consumer reports `No issues found!`. The server serves both package archives.
+- `python3 -m unittest discover -s test -p 'test*.py'`: exit 0, `Ran 84 tests`, `OK (skipped=1)`.
+
+The native checker Dart test skips because its binary asset is absent.
+The Python runtime-consumer test skips because its external runtime checkout is absent.
+The default hosted plugin dry run requires monty_analysis on pub.dev.

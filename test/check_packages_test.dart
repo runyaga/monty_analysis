@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:monty_analysis/src/package_asset.dart';
 import 'package:test/test.dart';
 
 import '../tool/check_packages.dart';
@@ -10,6 +12,15 @@ void main() {
   const absentTool =
       'could not find package monty_analysis at https://pub.dev, '
       'version solving failed';
+
+  final hosted = Directory.systemTemp.createTempSync('archive-hosted-');
+  final hostedPackageRoots = {'hosted': hosted.uri.resolve('lib/')};
+  setUpAll(() {
+    Directory('${hosted.path}/lib').createSync();
+    File('${hosted.path}/lib/main.dart').writeAsStringSync('library;');
+    Directory('${hosted.path}/lib/directory.dart').createSync();
+  });
+  tearDownAll(() => hosted.deleteSync(recursive: true));
 
   final archives = <String, Set<String>>{
     tool: {
@@ -58,6 +69,7 @@ void main() {
             {'lib/main.dart': source},
             archives,
             hostedDependencies: {'hosted'},
+            hostedPackageRoots: hostedPackageRoots,
           ),
           throwsStateError,
           reason: source,
@@ -107,6 +119,7 @@ void main() {
           {'lib/main.dart': source},
           archives,
           hostedDependencies: {'hosted'},
+          hostedPackageRoots: hostedPackageRoots,
         );
       }
       expect(
@@ -158,17 +171,17 @@ void main() {
   test('helpers require literal paths and matching archive entry types', () {
     for (final call in [
       "packageAssetFile(path)",
-      "packageAssetFile('src/hostgen/missing.py')",
-      "packageAssetFile('src/hostgen')",
-      "packageAssetFile('src/hostgen/')",
-      "packageAssetFile('src/hostgen/emit.py/')",
+      "packageAssetFile('lib/src/hostgen/missing.py')",
+      "packageAssetFile('lib/src/hostgen')",
+      "packageAssetFile('lib/src/hostgen/')",
+      "packageAssetFile('lib/src/hostgen/emit.py/')",
       "packageAssetFile('../../monty_analysis_plugin/lib/main.dart')",
       "packageAssetDirectory('src/hostgen/emit.py')",
       "packageAssetDirectory('missing')",
       "packageAssetFile()",
-      "packageAssetFile('src/hostgen/emit.py', 'extra')",
+      "packageAssetFile('lib/src/hostgen/emit.py', 'extra')",
       "packageAssetFile(path: 'src/hostgen/emit.py')",
-      r"packageAssetFile('src/${name}.py')",
+      r"packageAssetFile('lib/src/${name}.py')",
       "packageAssetFile('../pubspec.yaml' + '')",
       "packageAssetFile('/lib/src/hostgen/emit.py')",
       "packageAssetFile('package:monty_analysis/src/hostgen/emit.py')",
@@ -190,27 +203,162 @@ void main() {
     checkArchiveReferences(plugin, {
       'lib/main.dart': """
 Future<void> read() async {
-  await packageAssetFile('src/hostgen/emit' '.py');
-  await assets.packageAssetFile('../pubspec.yaml');
+  await packageAssetFile('lib/src/hostgen/emit' '.py');
+  await assets.packageAssetFile('pubspec.yaml');
 }
 """,
     }, archives);
+  });
+
+  test('asset loader and checker reject ambiguous literal paths', () async {
+    for (final path in [
+      'src%2Fhostgen%2Femit.py',
+      'lib/src%2Fhostgen%2Femit.py',
+      'lib/src/hostgen/%65mit.py',
+      r'lib\src\hostgen\emit.py',
+      'lib/src/../src/hostgen/emit.py',
+      'lib/src/./hostgen/emit.py',
+      'lib//src/hostgen/emit.py',
+      '/lib/src/hostgen/emit.py',
+      'lib/src/hostgen/emit.py/',
+      '../pubspec.yaml',
+      '',
+      'lib/src/hostgen/emit.py?query',
+      'lib/src/hostgen/emit.py#fragment',
+      'lib/src/hostgen/emit.py\n',
+      'file:lib/src/hostgen/emit.py',
+    ]) {
+      expect(isValidPackageAssetPath(path), isFalse, reason: path);
+      await expectLater(
+        packageAssetFile(path),
+        throwsArgumentError,
+        reason: path,
+      );
+      expect(
+        () => checkArchiveReferences(tool, {
+          'lib/main.dart':
+              'void read() { packageAssetFile(${jsonEncode(path)}); }',
+        }, archives),
+        throwsStateError,
+        reason: path,
+      );
+    }
+    final emitter = await packageAssetFile('lib/src/hostgen/emit.py');
+    expect(emitter.readAsStringSync(), contains('import'));
+    final spec = await packageAssetFile('pubspec.yaml');
+    expect(spec.readAsStringSync(), contains('name: monty_analysis'));
+  });
+
+  test('resolved package roots honor rootUri and packageUri', () {
+    final config = File('${hosted.path}/package_config.json');
+    for (final root in [
+      'dependency',
+      'dependency/',
+      hosted.uri.resolve('dependency').toString(),
+    ]) {
+      for (final packageUri in ['sources', 'sources/', null]) {
+        config.writeAsStringSync(
+          jsonEncode({
+            'configVersion': 2,
+            'packages': [
+              {
+                'name': 'hosted',
+                'rootUri': root,
+                if (packageUri != null) 'packageUri': packageUri,
+              },
+            ],
+          }),
+        );
+        final roots = resolvedPackageRoots(config);
+        final expected = hosted.uri.resolve(
+          packageUri == null ? 'dependency/' : 'dependency/sources/',
+        );
+        expect(roots['hosted'], expected);
+        Directory.fromUri(expected).createSync(recursive: true);
+        File.fromUri(expected.resolve('main.dart'))
+            .writeAsStringSync('library;');
+        checkArchiveReferences(
+          tool,
+          {'lib/main.dart': "import 'package:hosted/main.dart';"},
+          archives,
+          hostedDependencies: {'hosted'},
+          hostedPackageRoots: roots,
+        );
+        expect(
+          () => checkArchiveReferences(
+            tool,
+            {'lib/main.dart': "import 'package:hosted/missing.dart';"},
+            archives,
+            hostedDependencies: {'hosted'},
+            hostedPackageRoots: roots,
+          ),
+          throwsStateError,
+        );
+      }
+    }
+  });
+
+  test('hosted directives require an existing resolved dependency file', () {
+    for (final uri in [
+      'package:yaml/does_not_exist_round6.dart',
+      'package:hosted/missing.dart',
+      'package:hosted/directory.dart',
+    ]) {
+      for (final source in [
+        "import '$uri';",
+        "export '$uri';",
+        "part '$uri';",
+        "part of '$uri';",
+        "import 'dart:io' if (dart.library.io) '$uri';",
+        "export 'dart:io' if (dart.library.io) '$uri';",
+      ]) {
+        expect(
+          () => checkArchiveReferences(
+            tool,
+            {'lib/main.dart': source},
+            archives,
+            hostedDependencies: {'hosted', 'yaml'},
+            hostedPackageRoots: {
+              ...hostedPackageRoots,
+              'yaml': hostedPackageRoots['hosted']!,
+            },
+          ),
+          throwsA(
+            isA<StateError>().having(
+              (error) => error.message,
+              'diagnostic',
+              contains('missing hosted dependency file'),
+            ),
+          ),
+          reason: source,
+        );
+      }
+    }
+    expect(
+      () => checkArchiveReferences(
+        tool,
+        {'lib/main.dart': "import 'package:hosted/main.dart';"},
+        archives,
+        hostedDependencies: {'hosted'},
+      ),
+      throwsStateError,
+    );
   });
 
   test('asset handles and contents cannot become workspace paths', () {
     for (final expression in [
       "final d = await packageAssetDirectory('src/hostgen'); readWorkspaceFile(d.path + '/missing.py')",
       "final d = await packageAssetDirectory('src/hostgen'); readWorkspaceFile(d.path)",
-      "final f = await packageAssetFile('src/hostgen/emit.py'); readWorkspaceFile(f.parent.path + '/missing.py')",
-      "final f = await packageAssetFile('src/hostgen/emit.py'); final alias = f; alias.parent",
-      "final f = await packageAssetFile('src/hostgen/emit.py'); (f as dynamic).uri",
-      "final f = await packageAssetFile('src/hostgen/emit.py'); f..parent",
-      "final f = await packageAssetFile('src/hostgen/emit.py'); final path = f.readAsStringSync(); readWorkspaceFile(path)",
-      "final f = await packageAssetFile('src/hostgen/emit.py'); Uri.parse(f.readAsStringSync())",
-      "final f = await packageAssetFile('src/hostgen/emit.py'); Uri(path: f.readAsStringSync())",
-      "final f = await packageAssetFile('src/hostgen/emit.py'); new Uri(path: f.readAsStringSync())",
-      "final f = await packageAssetFile('src/hostgen/emit.py'); File(f.path)",
-      "final f = await packageAssetFile('src/hostgen/emit.py'); Directory.fromUri(f.uri)",
+      "final f = await packageAssetFile('lib/src/hostgen/emit.py'); readWorkspaceFile(f.parent.path + '/missing.py')",
+      "final f = await packageAssetFile('lib/src/hostgen/emit.py'); final alias = f; alias.parent",
+      "final f = await packageAssetFile('lib/src/hostgen/emit.py'); (f as dynamic).uri",
+      "final f = await packageAssetFile('lib/src/hostgen/emit.py'); f..parent",
+      "final f = await packageAssetFile('lib/src/hostgen/emit.py'); final path = f.readAsStringSync(); readWorkspaceFile(path)",
+      "final f = await packageAssetFile('lib/src/hostgen/emit.py'); Uri.parse(f.readAsStringSync())",
+      "final f = await packageAssetFile('lib/src/hostgen/emit.py'); Uri(path: f.readAsStringSync())",
+      "final f = await packageAssetFile('lib/src/hostgen/emit.py'); new Uri(path: f.readAsStringSync())",
+      "final f = await packageAssetFile('lib/src/hostgen/emit.py'); File(f.path)",
+      "final f = await packageAssetFile('lib/src/hostgen/emit.py'); Directory.fromUri(f.uri)",
     ]) {
       expect(
         () => checkArchiveReferences(tool, {
@@ -226,7 +374,7 @@ Future<void> read() async {
     checkArchiveReferences(tool, {
       'lib/main.dart': """
 Future<void> copy() async {
-  final asset = await packageAssetFile('src/hostgen/emit.py');
+  final asset = await packageAssetFile('lib/src/hostgen/emit.py');
   writeWorkspaceFile('emitter-copy.py', asset.readAsStringSync());
 }
 """,
@@ -243,7 +391,7 @@ Future<void> copy() async {
 import 'package:monty_analysis/src/package_asset.dart';
 import 'package:monty_analysis/src/workspace_io.dart';
 Future<void> main() async {
-  final asset = await packageAssetFile('src/hostgen/emit.py');
+  final asset = await packageAssetFile('lib/src/hostgen/emit.py');
   print(asset.path);
   print(asset.uri);
   print(asset.parent);

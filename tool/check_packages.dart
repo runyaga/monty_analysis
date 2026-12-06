@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:yaml/yaml.dart';
-import 'package:crypto/crypto.dart';
 import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
+import 'package:crypto/crypto.dart';
+import 'package:yaml/yaml.dart';
+
+import '../lib/src/package_asset.dart';
 
 void require(bool condition, String message) {
   if (!condition) throw StateError(message);
@@ -50,11 +52,13 @@ class _ArchiveReferences extends RecursiveAstVisitor<void> {
     this.archives,
     this.content,
     this.hostedDependencies,
+    this.hostedPackageRoots,
   );
   final Uri source;
   final Map<String, Set<String>> archives;
   final String content;
   final Set<String> hostedDependencies;
+  final Map<String, Uri> hostedPackageRoots;
 
   bool get helper =>
       source.path == '/monty_analysis/lib/src/package_asset.dart';
@@ -138,8 +142,17 @@ class _ArchiveReferences extends RecursiveAstVisitor<void> {
           reject(literal, 'invalid package URI');
         }
         if (!archives.containsKey(package)) {
-          if (hostedDependencies.contains(package)) return;
-          reject(literal, 'undeclared hosted dependency $package');
+          if (!hostedDependencies.contains(package)) {
+            reject(literal, 'undeclared hosted dependency $package');
+          }
+          final root = hostedPackageRoots[package];
+          final relative = uri.pathSegments.skip(1).join('/');
+          if (root == null ||
+              !isValidPackageAssetPath(relative) ||
+              !File.fromUri(root.resolve(relative)).existsSync()) {
+            reject(literal, 'missing hosted dependency file $uri');
+          }
+          return;
         }
       case '':
         if (value.isEmpty || uri.path.startsWith('/')) {
@@ -256,22 +269,10 @@ class _ArchiveReferences extends RecursiveAstVisitor<void> {
         reject(node, 'asset helper requires one string literal argument');
       }
       final path = (arguments.single as StringLiteral).stringValue!;
-      final relative = Uri.tryParse(path);
-      if (relative == null ||
-          relative.hasScheme ||
-          relative.hasAuthority ||
-          relative.hasQuery ||
-          relative.hasFragment ||
-          path.startsWith('/') ||
-          path.contains(r'\') ||
-          path.isEmpty) {
-        reject(node, 'asset helper requires a relative package lib path');
+      if (!isValidPackageAssetPath(path)) {
+        reject(node, 'asset helper requires a literal package root path');
       }
-      final uri = Uri.parse('archive:/monty_analysis/lib/')
-          .resolveUri(relative);
-      if (uri.pathSegments.firstOrNull != 'monty_analysis') {
-        reject(node, 'asset path leaves the package archive');
-      }
+      final uri = Uri.parse('archive:/monty_analysis/$path');
       requirePath(node, uri);
     }
     super.visitMethodInvocation(node);
@@ -313,6 +314,7 @@ void checkArchiveReferences(
   Map<String, String> sources,
   Map<String, Set<String>> archives, {
   Set<String> hostedDependencies = const {},
+  Map<String, Uri> hostedPackageRoots = const {},
 }) {
   for (final entry in sources.entries.where(
     (entry) => entry.key.endsWith('.dart'),
@@ -333,6 +335,7 @@ void checkArchiveReferences(
       archives,
       entry.value,
       hostedDependencies,
+      hostedPackageRoots,
     );
     for (final directive in unit.directives) {
       if (directive is ImportDirective || directive is ExportDirective) {
@@ -351,6 +354,23 @@ void checkArchiveReferences(
     }
     unit.accept(visitor);
   }
+}
+
+Map<String, Uri> resolvedPackageRoots(File configFile) {
+  final config =
+      jsonDecode(configFile.readAsStringSync()) as Map<String, dynamic>;
+  final roots = <String, Uri>{};
+  for (final value in config['packages'] as List<dynamic>) {
+    final package = value as Map<String, dynamic>;
+    var root = configFile.uri.resolve(package['rootUri'] as String);
+    if (!root.path.endsWith('/')) root = root.replace(path: '${root.path}/');
+    var library = root.resolve(package['packageUri'] as String? ?? '');
+    if (!library.path.endsWith('/')) {
+      library = library.replace(path: '${library.path}/');
+    }
+    roots[package['name'] as String] = library;
+  }
+  return roots;
 }
 
 class LocalHostedRehearsal {
@@ -494,9 +514,19 @@ Future<void> main(List<String> arguments) async {
 }
 
 Future<void> _checkPackages(LocalHostedRehearsal? local) async {
+  final staging = Directory.systemTemp.createTempSync('a5-hosted-');
+  try {
+    await _checkStagedPackages(local, staging);
+  } finally {
+    staging.deleteSync(recursive: true);
+  }
+}
+
+Future<void> _checkStagedPackages(
+  LocalHostedRehearsal? local,
+  Directory staging,
+) async {
   final archives = <String, Set<String>>{};
-  final sources = <String, Map<String, String>>{};
-  final hostedDependencies = <String, Set<String>>{};
   final environment = <String, String>{
     if (local != null) 'PUB_HOSTED_URL': local.url,
     if (local != null) 'PUB_CACHE': '${local.temporary.path}/cache',
@@ -650,59 +680,82 @@ Future<void> _checkPackages(LocalHostedRehearsal? local) async {
       require(!path.endsWith('pubspec.lock'), '$name includes a lockfile');
     }
     archives[name] = paths;
-    hostedDependencies[name] = (spec['dependencies'] as YamlMap).keys
+    final hostedDependencies = (spec['dependencies'] as YamlMap).keys
         .cast<String>()
         .toSet();
-    sources[name] = {
+    final sources = {
       for (final path in paths)
-        if (path.endsWith('.dart') && File('$directory/$path').existsSync())
+        if (path.endsWith('.dart'))
           path: File('$directory/$path').readAsStringSync(),
     };
-    for (final entry in sources.entries) {
-      checkArchiveReferences(
-        entry.key,
-        entry.value,
-        archives,
-        hostedDependencies: hostedDependencies[entry.key]!,
-      );
+    final staged = Directory('${staging.path}/$name')..createSync();
+    for (final path in paths) {
+      final target = File('${staged.path}/$path');
+      target.parent.createSync(recursive: true);
+      File('$directory/$path').copySync(target.path);
     }
-    stdout.writeln('$name archive checks pass (${paths.length} entries).');
-
-    final staged = Directory.systemTemp.createTempSync('a5-hosted-$name-');
-    try {
-      for (final path in paths) {
-        final source = File('$directory/$path');
-        if (!source.existsSync()) continue;
-        final target = File('${staged.path}/$path');
-        target.parent.createSync(recursive: true);
-        source.copySync(target.path);
+    if (local != null) await local.stage(staged.path);
+    final overrides = File('${staged.path}/pubspec_overrides.yaml');
+    if (local == null) {
+      // Archive dependencies resolve from staged files before publication.
+      final archivedDependencies = hostedDependencies.where(
+        archives.containsKey,
+      );
+      if (archivedDependencies.isNotEmpty) {
+        overrides.writeAsStringSync(
+          jsonEncode({
+            'dependency_overrides': {
+              for (final dependency in archivedDependencies)
+                dependency: {'path': '${staging.path}/$dependency'},
+            },
+          }),
+        );
       }
-      if (local != null) await local.stage(staged.path);
-      final hosted = await Process.run(
+    }
+    try {
+      final get = await Process.run(
         Platform.resolvedExecutable,
-        ['--suppress-analytics', 'pub', 'publish', '--dry-run'],
+        ['--suppress-analytics', 'pub', 'get'],
         workingDirectory: staged.path,
-        environment: {
-          ...environment,
-          'TERM': 'dumb',
-          'NO_COLOR': '1',
-          'DASH__SUPPRESS_ANALYTICS': 'true',
-        },
+        environment: environment,
       );
-      final hostedOutput = '${hosted.stdout}\n${hosted.stderr}';
-      File('${Directory.systemTemp.path}/a5-$name-hosted-dry-run.log')
-          .writeAsStringSync(hostedOutput);
-      stdout.writeln('$name hosted dry-run exit ${hosted.exitCode}');
-      stdout.writeln(
-        hostedOutput.split('\n').reversed.take(16).toList().reversed.join('\n'),
-      );
-      record(
-        '$name hosted',
-        publishStatus(name, hosted.exitCode, hostedOutput),
+      require(
+        get.exitCode == 0,
+        '$name staged pub get failed: ${get.stdout}\n${get.stderr}',
       );
     } finally {
-      staged.deleteSync(recursive: true);
+      if (overrides.existsSync()) overrides.deleteSync();
     }
+    final stagedConfig = File('${staged.path}/.dart_tool/package_config.json');
+    final hostedPackageRoots = resolvedPackageRoots(stagedConfig);
+    checkArchiveReferences(
+      name,
+      sources,
+      archives,
+      hostedDependencies: hostedDependencies,
+      hostedPackageRoots: hostedPackageRoots,
+    );
+    stdout.writeln('$name archive checks pass (${paths.length} entries).');
+
+    final hosted = await Process.run(
+      Platform.resolvedExecutable,
+      ['--suppress-analytics', 'pub', 'publish', '--dry-run'],
+      workingDirectory: staged.path,
+      environment: {
+        ...environment,
+        'TERM': 'dumb',
+        'NO_COLOR': '1',
+        'DASH__SUPPRESS_ANALYTICS': 'true',
+      },
+    );
+    final hostedOutput = '${hosted.stdout}\n${hosted.stderr}';
+    File('${Directory.systemTemp.path}/a5-$name-hosted-dry-run.log')
+        .writeAsStringSync(hostedOutput);
+    stdout.writeln('$name hosted dry-run exit ${hosted.exitCode}');
+    stdout.writeln(
+      hostedOutput.split('\n').reversed.take(16).toList().reversed.join('\n'),
+    );
+    record('$name hosted', publishStatus(name, hosted.exitCode, hostedOutput));
   }
   if (local != null) {
     final consumer = await local.analyzeConsumer();
