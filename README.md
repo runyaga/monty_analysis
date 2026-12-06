@@ -59,7 +59,7 @@ The plugin checks annotated declarations and libraries configured through
 For a file-based declaration, configure `dart_monty.hostgen` in the
 application's `pubspec.yaml`. The named library imports the applicable
 `dart_monty` host APIs and declares its generated file with a `part` directive.
-The supplement file provides any codecs or policies the declaration needs.
+The supplement file provides typed default recipes and policies required by the declaration.
 
 ```yaml
 dart_monty:
@@ -70,6 +70,16 @@ dart_monty:
       supplement: lib/tools.dart
       integers: int
 ```
+
+Generated free-function factories return `HostBindings`.
+Generated module factories return `ExternalModule.declared` values for `HostBindings(modules:)`.
+Each callback receives `HostCall` and its generated argument object.
+Registration uses `HostSignature.bindSync` and preserves Python names and docstrings.
+Classes, decorators, re-exports and annotated module values require hand-written declarations.
+Async generation requires the runtime's `bindAsync` and `HostRecovery` APIs.
+The H5 runtime supplies synchronous binding only.
+Nominal codec annotations fail generation because the runtime cannot resolve their declared hints.
+Python identifiers must normalize to ASCII for runtime stub scanning.
 
 ## Enable analyzer checks
 
@@ -110,6 +120,8 @@ python3 -m unittest discover -s test -p 'test_*.py' -v
 
 The native bridge test requires a local checker build and reports a skip
 when that asset is absent. The Python golden test invokes `dart format`.
+The runtime fixture builds the checkout’s locked native worker under `.dart_tool/worker`.
+`DART_MONTY_WORKER` selects an existing matching worker.
 For an offline environment, add `--offline` to `dart pub get`. If telemetry
 cannot write to the user's home directory, put `--suppress-analytics` directly
 after `dart`.

@@ -832,3 +832,360 @@ Acceptance output tails, all exit 0:
 - `dart --suppress-analytics test`: `00:15 +12 ~1: All tests passed!`.
 
 One native checker test skips because its generated native asset is absent.
+
+## 2026-12-05 H5 registration and synchronous runtime proof
+
+The full work order exceeds 600 hand-written lines. This slice covers registration, experimental-path removal and synchronous runtime proof.
+The decision source is `dart_monty2/docs/adr/NNNN-host-callable-declarations.md@6a3dd7db7775a54bce009b930b7fede68965f8ff`.
+The runtime authority is `dart_monty2/packages/dart_monty/lib/src/protocol/declarations/host_signature.dart@f80d1c8d8e62675acf4db564474ccbf365228e60`.
+The ADR requires async binding. This runtime exports `bindSync` without `bindAsync` or `HostRecovery`.
+
+`emit_scalar_registration` binds handlers and returns `HostBindings` or `ExternalModule.declared`.
+Callbacks receive `HostCall` and generated argument objects.
+`emit_scalars` includes codec supplements and exposes each signature's actual shape.
+`scalar_functions` lowers local aliases and private functions, and rejects unsupported module statements and unused re-export imports.
+`Lowering.__init__` accepts dotted module paths, Dart keywords and leading underscores as Python module names.
+Dart module identifiers use the identifier helper.
+`hostgen.dart` handles modules without a supplement file.
+
+Classes and decorators, including `@overload`, fail with source locations and instructions for hand-written declarations.
+The experimental constructors, conversion emitter and `BindingSession` output have no remaining consumers.
+The class fixtures and holder probes no longer represent supported output.
+The retained scalar, default, container and union goldens use H5 registration.
+
+The runtime fixture invokes hostgen through its CLI before analysis and compilation.
+The fixture builds the locked worker under `.dart_tool/worker`, or uses `DART_MONTY_WORKER`.
+Python invokes every function in two generated modules and their hand-written equivalents through real sessions.
+The proof covers defaults, variadics, unions, nominal values, omission and equal-typed parameter order.
+A separate session exercises generated free functions.
+A compile failure proves that generated synchronous callbacks reject `Future<int>`.
+Both process and FFI sessions pass.
+
+Acceptance tails:
+
+- `python3 -m unittest discover -s test -p 'test*.py'`: `Ran 86 tests in 6.348s`, `OK`.
+- `MONTY_ANALYSIS_REQUIRE_RUNTIME=1 python3 test/fixtures/runtime_consumer/verify.py`: `PASS: generated and hand-written modules invoke every declared function`.
+- The runtime verifier also prints `PASS: generated sync callback rejects Future<int>`.
+- `dart --suppress-analytics analyze --fatal-infos`: `No issues found!`.
+- `dart --suppress-analytics test`: `00:18 +12 ~1: All tests passed!`.
+- `cd plugin && dart --suppress-analytics test`: `00:01 +36: All tests passed!`.
+
+One Dart test skips because the optional native checker asset is absent.
+No files in dart_monty2 changed. No files are staged or committed.
+
+Remaining work: async binding and recovery require runtime APIs before the async proof can run.
+F3 agreement probes and F4 literal container defaults remain open.
+F6 still needs Unicode spelling and NFKC parity, plus complete identifier coverage.
+F7 still needs full presentation and registered-name agreement checks for imports and aliases.
+F8 still needs parameter-position checks for `HostOptional`.
+F9 CLI generation, required-runtime failure and equal-typed parameter order checks are covered by this slice.
+G6 remains open.
+
+## 2026-12-05 H5 slice 2: construction safety
+
+Hostgen rejects HostOptional outside whole non-variadic parameters and rejects duplicate normalized parameter names.
+Async declarations fail with an actionable error naming the missing HostSignature.bindAsync method and HostRecovery type.
+The checked runtime commit is 81c9d76e4.
+Function and parameter names use the parser's NFKC spelling. Module spellings that need normalization fail with a correction.
+Dotted modules include their parent declarations. Sandbox module roots remain reserved.
+Container and tuple literals generate typed recipes from their source values, including nullable MontyValue tuple elements.
+Agreement probes cover bool widening, both portable integer boundaries, positional-only calls, nullable values, defaults and containers.
+Async agreement inputs fail at generation until the runtime exports the required APIs.
+The verifier compares presentation names and manifest names with generated registration membership.
+The restored identifier probe covers 592 spellings in both forms and both registration modes.
+The construction probe captures successful emitter regressions and crosses annotations with parameter kinds and integer policies.
+All 508 generated cases pass strict analysis and bind through HostBindings in real sessions.
+
+Acceptance tails:
+
+- `python3 -m unittest discover -s test -p 'test*.py'`: `Ran 91 tests`, `OK`.
+- `MONTY_ANALYSIS_REQUIRE_RUNTIME=1 python3 test/fixtures/runtime_consumer/verify.py`: `PASS: 508 generated cases construct and bind in real sessions`.
+- The verifier also reports `PASS: 592 adversarial identifier spellings with defaults and variadics in both forms and registration modes`.
+- `dart --suppress-analytics analyze --fatal-infos`: `No issues found!`.
+- `dart --suppress-analytics test`: `00:17 +12 ~1: All tests passed!`.
+- `cd plugin && dart --suppress-analytics test`: `00:00 +36: All tests passed!`.
+
+One Dart test skips because the optional native checker asset is absent.
+No files are staged or committed. No source files in dart_monty2 changed.
+
+## 2026-12-05 H5 review fixes: callable module exports
+
+Generated modules export private functions through explicit all lists.
+Parent modules export private child segments through the same mechanism.
+Every dotted module segment rejects sandbox names, invalid identifiers and Python keywords.
+Module functions and child segments reject __all__, which checkout replaces with export metadata.
+Inline functions reject Python builtin names with instructions to rename them or use module registration.
+The call probe exposes AssertionError resolving to the interpreter exception constructor instead of the inline callback.
+
+The export rule follows dart_monty2/docs/adr/NNNN-host-callable-declarations.md@5df1534b00647406bf78b8394fd490a942cfbd48.
+The ADR defines all as the ordered export list and null as the public-name policy.
+Raw stubs, declaration artifacts and manifest declaredNames retain _hidden and pass membership checks.
+The construction probe calls every declared function through its Python path and checks its result.
+Calls use agreement_probes values, including supplied nominal payloads and declarations without parameters.
+Generated cases cross private paths, dotted positions, sandbox names, registration modes and declaration forms.
+Dependency snapshots preserve imported nominal fixtures after their source test directories expire.
+
+The runtime checkout changes from 81c9d76e4 to f27f789aa during this run.
+The latter rejects the existing nominal.Token descriptor before the expanded probe starts.
+The initial runtime snapshot under /tmp supplies the diagnostic baseline without changes to dart_monty2.
+
+Acceptance tails against the current runtime f27f789aa:
+
+- `python3 -m unittest discover -s test -p 'test*.py'`: `Ran 94 tests in 6.057s`, `FAILED (failures=1)`.
+- `MONTY_ANALYSIS_REQUIRE_RUNTIME=1 python3 test/fixtures/runtime_consumer/verify.py`: `InvalidHostDeclaration(nominal.Token): Unsupported annotation: nominal.Token`.
+- `dart --suppress-analytics analyze --fatal-infos`: `No issues found!`.
+- `dart --suppress-analytics test`: `00:16 +12 ~1: All tests passed!`.
+
+Diagnostic tails with DART_MONTY2_PATH pointing to the initial runtime snapshot at 81c9d76e4:
+
+- Python discovery: `Ran 94 tests in 31.001s`, `OK`.
+- Required runtime verifier: `PASS: 739 generated cases construct, bind and call every declared function with checked results`.
+- Identifier coverage: `PASS: 592 adversarial identifier spellings with defaults and variadics in both forms and registration modes`.
+- Callback check: `PASS: generated sync callback rejects Future<int>`.
+
+The diagnostic uses the worker binary built from the initial runtime during this run.
+One Dart test skips because the optional native checker asset is absent.
+Current-runtime acceptance remains blocked on the nominal annotation contract.
+No files are staged or committed. No source files in dart_monty2 changed.
+
+
+## 2026-12-06 H5 acceptance against H6 and the stub scanner
+
+Runtime HEAD is 8d5e6de251a9eb7361eb478c1211411636b8ffbd.
+The inspected commits are f27f789aa, 8d5e6de25 and 5df1534b0.
+The ADR source is dart_monty2/docs/adr/NNNN-host-callable-declarations.md@5df1534b00647406bf78b8394fd490a942cfbd48.
+The ADR specifies qualified nominal identities and shared binding, stub and hint declarations.
+Its qualified nominal rule disagrees with H6's identifier-only constructor and frozen hint-name validation.
+Runtime code and H6 tests control this restriction.
+
+Hostgen rejects nominal codec annotations with source locations and instructions to use supported annotations and remove the codec.
+It preserves qualified identities instead of silently changing their meaning.
+Local, imported, dotted, nested and defaulted nominal shapes have rejection tests.
+The runtime consumer uses string payloads for its create/read module.
+Union fixtures contain supported union shapes and keep nominal shapes in rejection tests.
+The failing unittest is ScalarDeclarationTest.test_public_runtime_consumer.
+Its generated nominal.Token descriptor triggers the same InvalidHostDeclaration as verify.py.
+
+Every captured supported case checks typing.get_type_hints on every declared function from Python.
+Expected dictionaries derive from declared annotation ASTs and CPython types without contract execution.
+Checks preserve builtin type objects, rendered composite hints, variadic element hints and unwrapped HostOptional hints.
+The probe also checks construction, binding, calls and results for every declared function.
+Raw, narrowed and bare outputs pass through public runtime sessions with manual stub scanning.
+
+The #1004 regressions cover explicit aliases, type statements, adjacent literals, mixed literals, imports and keyword misuse.
+Hostgen rejects type statements with instructions to use explicit TypeAlias annotations.
+Soft-keyword alias targets rejected by the scanner receive rename instructions.
+Normalized keyword imports and non-ASCII Python identifiers fail before output.
+Dart aliases cannot repair rejected Python spelling.
+The lane D fixture uses an ASCII Python parameter and retains its Dart alias check.
+Stub presentations retain docstrings and replace implementation bodies with ellipses.
+H6 generation checks reject annotation shadowing, None-only unions and Literal integers beyond 4300 decimal digits.
+Private exports, dotted-segment checks, inline builtin rejection and complete call coverage remain in place.
+
+Acceptance tails against 8d5e6de25:
+
+- `python3 -m unittest discover -s test -p 'test*.py'`: `Ran 96 tests in 42.693s`, `OK`.
+- `MONTY_ANALYSIS_REQUIRE_RUNTIME=1 python3 test/fixtures/runtime_consumer/verify.py`: `PASS: 2085 generated raw, narrowed and bare stubs pass runtime scanning`.
+- The verifier reports `PASS: 695 generated cases construct, bind, call and check declared hints for every function`.
+- The verifier reports `PASS: 592 adversarial identifier spellings with defaults and variadics in both forms and registration modes`.
+- The verifier reports `PASS: generated sync callback rejects Future<int>`.
+- `dart --suppress-analytics analyze --fatal-infos`: `No issues found!`.
+- `dart --suppress-analytics test`: `00:16 +12 ~1: All tests passed!`.
+
+One Dart test skips because the optional native checker asset is absent.
+README documents the nominal and Python identifier restrictions.
+Generated fixtures and manifests match the supported surface.
+No files are staged or committed. No files in dart_monty2 are edited.
+
+## Shadowed generated annotation names
+
+Date: 2026-12-06
+
+Runtime checkout is 8d5e6de251a9eb7361eb478c1211411636b8ffbd.
+Runtime annotation roots end before the first `[` or ` | `.
+The shadow check rejects roots present in the frozen local namespace.
+It visits child descriptors, except Literal bases, and visits callable results.
+A nonfinite float Literal also references `float`, regardless of its outer root.
+The renderer emits `float("inf")`, `float("-inf")` and `float("nan")`.
+The Literal constructor accepts infinities and rejects NaN.
+Sources: packages/dart_monty/lib/src/protocol/declarations/host_declaration_validation.dart@8d5e6de251a9eb7361eb478c1211411636b8ffbd
+and packages/dart_monty/lib/src/protocol/declarations/host_type_kind.dart@8d5e6de251a9eb7361eb478c1211411636b8ffbd.
+
+Hostgen collects source and runtime annotation references after alias expansion.
+References include container names, typing names, nullable None and the float call used for infinite Literals.
+Function names, type aliases and conflicting import bindings receive source-located rejection errors with rename instructions.
+Literal values retain their literal spelling in agreement calls, so infinity uses a numeric expression.
+NaN Literals receive a generation error with instructions to use float.
+
+The construction probe crosses all requested builtin function names with direct and aliased annotations.
+Both registration modes and declaration forms receive these cases.
+Accepted cases construct, bind, call every function and check declared hints in runtime sessions.
+Finite float Literals and string values containing builtin names retain acceptance where the runtime permits them.
+Positive and negative infinite Literals pass runtime calls and hint checks without shadowing.
+Unit regressions cover nested types, typing names, alias bindings, import bindings, None and NaN.
+Generated consumer fingerprints match the emitter.
+
+Acceptance tails:
+
+```text
+$ python3 -m unittest discover -s test -p 'test*.py'
+Ran 97 tests in 37.231s
+OK
+
+$ MONTY_ANALYSIS_REQUIRE_RUNTIME=1 python3 test/fixtures/runtime_consumer/verify.py
+PASS: 2172 generated raw, narrowed and bare stubs pass runtime scanning
+PASS: 724 generated cases construct, bind, call and check declared hints for every function
+PASS: 592 adversarial identifier spellings with defaults and variadics in both forms and registration modes
+PASS: generated sync callback rejects Future<int>
+
+$ dart --suppress-analytics analyze --fatal-infos
+Analyzing monty_analysis-h5...
+No issues found!
+
+$ dart --suppress-analytics test
+00:17 +12 ~1: All tests passed!
+```
+
+The optional native checker asset is absent, so one Dart test skips.
+No files are staged or committed. The dart_monty2 checkout remains untouched.
+
+## 2026-12-06 H5 generated stub scanner agreement
+
+The runtime scanner defines the acceptance boundary for generated stubs.
+Source: `packages/dart_monty/lib/src/core/host_stub_symbols.dart@8d5e6de25` in `dart_monty2`.
+
+The scanner accepts these forms:
+
+- ASCII names, numeric tokens, operators, comments, whitespace and balanced delimiters.
+- Plain, raw, Unicode and byte strings, including triple quotes and escapes.
+- Adjacent strings of one literal kind and standalone ellipses.
+- Function and class declarations, decorator lines and supported async headers.
+- Named imports, dotted modules, import aliases and parenthesized from-import lists.
+- Annotated, chained and augmented assignments with classified targets.
+- Names, grouped targets, unpacked targets, starred targets, attributes and subscriptions as assignment targets.
+- Type statements with one value and optional nonempty type parameters.
+- Conditional, exception, loop and context-manager suites.
+- Function bodies with accepted tokens, without statement classification.
+
+The scanner rejects interpolation, assignment expressions, Unicode names, backslash continuations, global declarations and nonlocal declarations.
+It rejects star imports, malformed delimiters, malformed strings, unknown tokens and unsupported statements outside functions.
+Expression values and annotations receive token checks, without expression parsing.
+Hostgen retains its narrower declaration and type rules.
+
+`emit.py` checks every input AST node against an explicit allowlist.
+Unknown node classes fail closed with a construct name and source location.
+The check includes unused aliases, import modules, annotation expressions, defaults and function bodies.
+The Python scanner port checks all three stub presentations before output.
+Each written stub receives another scan from its saved text.
+
+`construction_probe.py` generates 192 accepted and rejected scanner inputs.
+The probe compares their results directly with the runtime scanner through `FrozenHostBindings.checkStubs`.
+Twelve generation jobs cover accepted aliases, import modules and Unicode string content.
+Thirty rejected inputs cross unsafe constructs with declaration, alias, default and docstring positions.
+`verify.py` runs these probes through its existing construction check.
+`test_emit.py` covers the matrix, unknown AST classes, rendering disagreements and scans of every presentation.
+The generated consumer header and manifest contain the emitter fingerprint.
+
+Acceptance tails on `dart_monty2` commit `8d5e6de25`:
+
+```text
+$ python3 -m unittest discover -s test -p 'test*.py'
+Ran 102 tests in 42.271s
+OK
+
+$ MONTY_ANALYSIS_REQUIRE_RUNTIME=1 python3 test/fixtures/runtime_consumer/verify.py
+PASS: 192 accepted and rejected scanner rule inputs agree with the Python port
+PASS: 2208 generated raw, narrowed and bare stubs pass runtime scanning
+PASS: 736 generated cases construct, bind, call and check declared hints for every function
+PASS: 592 adversarial identifier spellings with defaults and variadics in both forms and registration modes
+PASS: 12 scanner input jobs generate and 30 unsafe inputs fail before emission
+PASS: generated sync callback rejects Future<int>
+
+$ dart --suppress-analytics analyze --fatal-infos
+Analyzing monty_analysis-h5...
+No issues found!
+
+$ dart --suppress-analytics test
+00:16 +12 ~1: All tests passed!
+```
+
+The optional native checker asset is absent, so one Dart test skips.
+No files are staged or committed.
+No tracked files in `dart_monty2` change.
+
+
+## 2026-12-06 H5 container default uniqueness after conversion
+
+Hostgen rejects literal set elements and dict keys that collide after descriptor conversion.
+The diagnostic names both values and suggests distinct values or integer-preserving annotations.
+`encoded_default_key` models Monty scalar equality and recursive tuple encoding.
+Python numeric equality preserves bool/int equality, signed zero and infinities.
+Float annotations convert integers before the uniqueness check.
+Union keys use the same arm selection as literal emission.
+Union failures retain the collision diagnostic when every arm rejects the default.
+A later union arm can preserve distinct keys.
+
+Runtime default audit:
+
+| Runtime check | Generation enforcement in `lib/src/hostgen/emit.py` |
+| --- | --- |
+| Default marker and descriptor representations agree | `scalar_default` and `literal_expression` emit matching Dart generics and values. |
+| Scalar kinds, None, nullable values and recursive container contents match | `validate_default` checks each value. `literal_expression` emits the matching representation. |
+| Portable integers stay within ±2^53 | `validate_numeric_default` checks every typed integer depth. BigInt policies emit `BigInt.parse`. |
+| Integer-to-float coercion cannot overflow | `validate_numeric_default` checks conversion. `scalar_default` emits doubles. `float_default` preserves explicit infinities. |
+| Literal values belong to their declared scalar type and value set | `validate_default` checks exact Python types and membership. `descriptor` validates the literal base. |
+| Fixed tuples have matching lengths and element types | `validate_default` checks length and each element. `literal_expression` follows each descriptor. |
+| Union tags select valid arms with matching values | `union_default_arm` validates an enumerated arm. `literal_expression` and `scalar_default` emit that tag. |
+| Encoded sets and maps have distinct elements or keys | `validate_default_uniqueness` checks `encoded_default_key` results at every typed container depth. |
+| Decoded sets and maps have distinct converted elements or keys | Encoded uniqueness and portable numeric bounds prevent further merges for generated literal defaults. |
+| Bytes contain only byte values | Python bytes literals provide valid bytes. `scalar_default` and `tagged_default` emit those bytes. |
+| Any values use tagged Monty representations | `tagged_default` recursively emits supported literals and rejects unsupported values. |
+| Omittable values use absent or present wrappers | `validate_default` and `scalar_default` reject explicit HostOptional defaults. Omission uses the runtime wrapper. |
+| Callable references belong to the checkout and match their shapes | `is_scalar_annotation` rejects callable annotations. Hostgen emits no callable literal defaults. |
+| Nominal values satisfy codec types, metadata and payload conversion | `validate_default` rejects nominal literal defaults. Nominal defaults require caller-supplied typed recipes. |
+| Recipes have nonempty IDs and nonnegative versions | `scalar_default` emits the function/parameter ID and version 1 for generated collection recipes. |
+| Recipe creation and conversion complete without exceptions | Generated literal recipes contain only validated literal construction. Caller-supplied recipes and codecs remain runtime-checked. |
+
+`_prepareDefaults` evaluates each marker once by identity, then stores the encode/decode result per parameter.
+`HostExecutable.defaultValue` wraps evaluation and conversion failures in `InvalidHostDeclaration`.
+Generation cannot prove arbitrary caller-supplied Dart recipes or codecs safe without executing their code.
+The runtime checks those supplements for `= ...` defaults.
+Generated literal tuples decode into separate lists, bytes into separate buffers, and unions into tagged objects.
+Any values retain Monty equality. Portable scalar integers prevent additional numeric merges during decoding.
+
+`construction_probe.py` crosses literal set and dict keys with every annotation shape in the existing matrix.
+The cases include both integer policies and list, tuple, nullable and union wrappers.
+The matrix covers positive and negative precision boundaries, mixed integer/float keys, nested tuples, bool/int equality and signed zero.
+It covers infinities, overflow and non-colliding neighbours.
+Python literal evaluation collapses True/1 and signed-zero duplicates before descriptor conversion, matching Python container semantics.
+`test_emit.py` checks the matrix, collision diagnostics and a union arm that preserves keys.
+The generated consumer header and manifest contain the emitter fingerprint.
+
+Acceptance tails on `dart_monty2` main at `ff752bccdc2cf97027c96b8735d1ed8787ee0af9`:
+
+```text
+$ python3 -m unittest discover -s test -p 'test*.py'
+Ran 105 tests in 48.316s
+OK
+
+$ MONTY_ANALYSIS_REQUIRE_RUNTIME=1 python3 test/fixtures/runtime_consumer/verify.py
+PASS: 192 accepted and rejected scanner rule inputs agree with the Python port
+PASS: 4851 generated raw, narrowed and bare stubs pass runtime scanning
+PASS: 1617 generated cases construct, bind, call and check declared hints for every function
+PASS: 592 adversarial identifier spellings with defaults and variadics in both forms and registration modes
+PASS: 12 scanner input jobs generate and 30 unsafe inputs fail before emission
+PASS: 880 literal container defaults construct and 580 invalid defaults fail generation
+PASS: generated sync callback rejects Future<int>
+
+$ dart --suppress-analytics analyze --fatal-infos
+Analyzing monty_analysis-h5...
+No issues found!
+
+$ dart --suppress-analytics test
+00:15 +12 ~1: All tests passed!
+```
+
+The optional native checker asset is absent, so one Dart test skips.
+No files are staged or committed.
+No tracked files in `dart_monty2` change.
+Its existing untracked `packages/dart_monty_core/` directory remains untouched.

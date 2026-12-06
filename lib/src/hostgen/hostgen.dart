@@ -321,7 +321,8 @@ Future<void> main(List<String> arguments) async {
             final Map<String, Object?> a => a,
             _ => <String, Object?>{},
           },
-          ...aliasesFrom('${options['supplement']}', entry.key),
+          if (options['supplement'] case final String supplement)
+            ...aliasesFrom(supplement, entry.key),
         },
         'inline': false,
         'form': 'library',

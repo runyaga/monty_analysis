@@ -1,0 +1,62 @@
+{
+  "module": "nominal",
+  "probes": [
+    {
+      "call": "create()",
+      "case": "declared-call",
+      "declaration": "create",
+      "expected": "accepted",
+      "parameter": null
+    },
+    {
+      "call": "create(unexpected=1)",
+      "case": "unexpected-keyword",
+      "declaration": "create",
+      "expected": "TypeError",
+      "parameter": null
+    },
+    {
+      "call": "read(value='x')",
+      "case": "declared-call",
+      "declaration": "read",
+      "expected": "accepted",
+      "parameter": null
+    },
+    {
+      "call": "read(value='x')",
+      "case": "declared",
+      "declaration": "read",
+      "expected": "accepted",
+      "parameter": "value"
+    },
+    {
+      "call": "read(value=1)",
+      "case": "wrong-type",
+      "declaration": "read",
+      "expected": "TypeError",
+      "parameter": "value"
+    },
+    {
+      "call": "read(value=None)",
+      "case": "none",
+      "declaration": "read",
+      "expected": "TypeError",
+      "parameter": "value"
+    },
+    {
+      "call": "read()",
+      "case": "missing-required",
+      "declaration": "read",
+      "expected": "TypeError",
+      "parameter": "value"
+    },
+    {
+      "call": "read(value='x', unexpected=1)",
+      "case": "unexpected-keyword",
+      "declaration": "read",
+      "expected": "TypeError",
+      "parameter": null
+    }
+  ],
+  "schema": 1
+}
