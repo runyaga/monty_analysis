@@ -903,3 +903,31 @@ Output tails:
 
 The deferred native checker test skips because its native asset is absent.
 No staging, commit, rebase, publication, or emitter edit occurs in this task.
+
+## 2026-12-05 Literal archive asset policy
+
+The archive checker requires string literal arguments for asset and path references.
+Adjacent literals pass. Constants, interpolation, switches, and other expressions fail with file, line, and expression diagnostics.
+Constant evaluation and shadow tracking are absent. Import and export checks retain exact archive file validation.
+Relative archive references require inline literal URI roots, including installed package resolution.
+Conservative asset provenance rejects unknown calls on asset values and aliases.
+The plugin receives a fixed asset map. The host generator names each package asset with literal URI syntax.
+Consumer file paths use explicit file URIs.
+Regressions cover uninitialized local shadows, unchecked resolveUri calls, unknown URI producers, aliases, cascades, and path constructors.
+
+Acceptance commands run from a copy without Git metadata or build caches.
+The copy uses the plugin's local dependency override for analysis and tests.
+Hosted dry runs use the staged archives without that override.
+Commands use `dart --suppress-analytics` to avoid home-directory telemetry writes.
+Output tails:
+
+- Root `dart analyze --fatal-infos`: exit 0, `No issues found!`.
+- Plugin `dart analyze --fatal-infos`: exit 0, `No issues found!`.
+- Root `dart test`: exit 0, `+25 ~1: All tests passed!`.
+- Plugin `dart test`: exit 0, `+38: All tests passed!`.
+- `dart run tool/check_packages.dart`: exit 69, `BLOCKED_ON_PUBLISH: publish monty_analysis before the plugin.`
+- Both archive scans pass. Both worktree dry runs and the root hosted dry run report zero warnings.
+- Worktree `python3 -m unittest discover -s test -p 'test*.py'`: exit 0, `Ran 84 tests`, `OK`.
+
+The deferred native checker test skips because its native asset is absent.
+The hosted plugin dry run requires monty_analysis on pub.dev.

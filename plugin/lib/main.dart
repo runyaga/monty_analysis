@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:isolate';
+import 'dart:io' as io;
 
 import 'package:analysis_server_plugin/plugin.dart';
 import 'package:analysis_server_plugin/registry.dart';
@@ -22,11 +23,23 @@ class MontyPlugin extends Plugin {
 
   @override
   Future<void> register(PluginRegistry registry) async {
-    final entry = await Isolate.resolvePackageUri(
-      Uri.parse('package:monty_analysis/src/hostgen/emit.py'),
-    );
-    if (entry == null) throw StateError('Plugin package assets absent');
-    final assets = entry.resolve('./');
+    final assets = <String, Uri>{
+      '@monty_analysis/emit.py': (await Isolate.resolvePackageUri(
+        Uri.parse('package:monty_analysis/src/hostgen/emit.py'),
+      ))!,
+      '@monty_analysis/hostgen.dart': (await Isolate.resolvePackageUri(
+        Uri.parse('package:monty_analysis/src/hostgen/hostgen.dart'),
+      ))!,
+      '@monty_analysis/manifest.dart': (await Isolate.resolvePackageUri(
+        Uri.parse('package:monty_analysis/src/hostgen/manifest.dart'),
+      ))!,
+      '@monty_analysis/pubspec.yaml': (await Isolate.resolvePackageUri(
+        Uri.parse('package:monty_analysis/src/hostgen/emit.py'),
+      ))!.resolve('../../../pubspec.yaml'),
+      '@monty_analysis/bin/hostgen.dart': (await Isolate.resolvePackageUri(
+        Uri.parse('package:monty_analysis/src/hostgen/emit.py'),
+      ))!.resolve('../../../bin/hostgen.dart'),
+    };
     registry.registerWarningRule(MontyBindings(assets));
   }
 }
@@ -37,7 +50,7 @@ class MontyBindings extends MultiAnalysisRule {
         name: 'monty_bindings',
         description: 'Check generated host bindings.',
       );
-  final Uri assets;
+  final Map<String, Uri> assets;
   static const stale = LintCode(
     'monty_stale_binding',
     'Generated bindings are stale: {0}. Run dart run monty_analysis:hostgen.',
@@ -73,26 +86,15 @@ class _Bindings extends SimpleAstVisitor<void> {
     final root = context.package?.root.path;
     if (unit == null || root == null) return null;
     final paths = unit.file.provider.pathContext;
-    final String path;
+    final String resolvedPath;
     if (name.startsWith('@monty_analysis/')) {
-      final asset = switch (name) {
-        '@monty_analysis/emit.py' => rule.assets.resolve('emit.py'),
-        '@monty_analysis/hostgen.dart' => rule.assets.resolve('hostgen.dart'),
-        '@monty_analysis/manifest.dart' => rule.assets.resolve('manifest.dart'),
-        '@monty_analysis/pubspec.yaml' => rule.assets.resolve(
-          '../../../pubspec.yaml',
-        ),
-        '@monty_analysis/bin/hostgen.dart' => rule.assets.resolve(
-          '../../../bin/hostgen.dart',
-        ),
-        _ => null,
-      };
+      final asset = rule.assets[name];
       if (asset == null) return null;
-      path = asset.toFilePath();
+      resolvedPath = io.File.fromUri(asset).path;
     } else {
-      path = paths.join(root, name);
+      resolvedPath = paths.join(root, name);
     }
-    final file = unit.file.provider.getFile(path);
+    final file = unit.file.provider.getFile(resolvedPath);
     return file.exists ? file.readAsStringSync() : null;
   }
 

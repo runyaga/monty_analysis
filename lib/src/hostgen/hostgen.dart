@@ -12,7 +12,11 @@ import 'package:yaml/yaml.dart';
 
 String digest(String path) => sha256
     .convert(
-      utf8.encode(File(path).readAsStringSync().replaceAll('\r\n', '\n')),
+      utf8.encode(
+        File.fromUri(Uri.file(path))
+            .readAsStringSync()
+            .replaceAll('\r\n', '\n'),
+      ),
     )
     .toString();
 Object? plain(Object? value) => switch (value) {
@@ -64,14 +68,14 @@ final class _Aliases extends RecursiveAstVisitor<void> {
 Map<String, String> aliasesFrom(String path, String module) {
   final visitor = _Aliases(module);
   parseString(
-    content: File(path).readAsStringSync(),
+    content: File.fromUri(Uri.file(path)).readAsStringSync(),
     path: path,
   ).unit.accept(visitor);
   return visitor.values;
 }
 
 int sourceLineOf(SimpleStringLiteral literal, String path) {
-  final source = File(path).readAsStringSync();
+  final source = File.fromUri(Uri.file(path)).readAsStringSync();
   var line = source.substring(0, literal.offset).split('\n').length - 1;
   final text = source
       .substring(literal.offset, literal.end)
@@ -87,7 +91,7 @@ int sourceLineOf(SimpleStringLiteral literal, String path) {
 }
 
 int sourceColumnOf(SimpleStringLiteral literal, String path) {
-  final source = File(path).readAsStringSync();
+  final source = File.fromUri(Uri.file(path)).readAsStringSync();
   final text = source
       .substring(literal.offset, literal.end)
       .replaceAll('\r\n', '\n');
@@ -101,7 +105,9 @@ int sourceColumnOf(SimpleStringLiteral literal, String path) {
 }
 
 String dartLocation(String path, int offset) {
-  final prefix = File(path).readAsStringSync().substring(0, offset);
+  final prefix = File.fromUri(Uri.file(path))
+      .readAsStringSync()
+      .substring(0, offset);
   return '$path:${prefix.split('\n').length}:${offset - prefix.lastIndexOf('\n')}';
 }
 
@@ -117,27 +123,36 @@ Future<void> main(List<String> arguments) async {
   );
   if (asset == null) throw StateError('Missing installed hostgen assets');
   final emitter = File.fromUri(asset);
-  final toolInputs = <String, String>{
-    '@monty_analysis/emit.py': emitter.path,
-    '@monty_analysis/hostgen.dart': File.fromUri(asset.resolve('hostgen.dart'))
-        .path,
+  final toolInputs = <String, File>{
+    '@monty_analysis/emit.py': emitter,
+    '@monty_analysis/hostgen.dart': File.fromUri(
+      (await Isolate.resolvePackageUri(
+        Uri.parse('package:monty_analysis/src/hostgen/hostgen.dart'),
+      ))!,
+    ),
     '@monty_analysis/manifest.dart': File.fromUri(
-      asset.resolve('manifest.dart'),
-    ).path,
+      (await Isolate.resolvePackageUri(
+        Uri.parse('package:monty_analysis/src/hostgen/manifest.dart'),
+      ))!,
+    ),
     '@monty_analysis/pubspec.yaml': File.fromUri(
-      asset.resolve('../../../pubspec.yaml'),
-    ).path,
+      (await Isolate.resolvePackageUri(
+        Uri.parse('package:monty_analysis/src/hostgen/emit.py'),
+      ))!.resolve('../../../pubspec.yaml'),
+    ),
     '@monty_analysis/bin/hostgen.dart': File.fromUri(
-      asset.resolve('../../../bin/hostgen.dart'),
-    ).path,
+      (await Isolate.resolvePackageUri(
+        Uri.parse('package:monty_analysis/src/hostgen/emit.py'),
+      ))!.resolve('../../../bin/hostgen.dart'),
+    ),
   };
   const optionalInputs = {'pubspec.lock', 'lib/host_authoring.dart'};
   final inputs = <String>{'pubspec.yaml', ...optionalInputs};
   final owners = <String>[];
   for (final directory in ['bin', 'lib']) {
-    if (!Directory(directory).existsSync()) continue;
-    for (final file in Directory(
-      directory,
+    if (!Directory.fromUri(Uri.file(directory)).existsSync()) continue;
+    for (final file in Directory.fromUri(
+      Uri.file(directory),
     ).listSync(recursive: true).whereType<File>()) {
       if (!file.path.endsWith('.dart') || file.path.endsWith('.g.dart'))
         continue;
@@ -157,8 +172,8 @@ Future<void> main(List<String> arguments) async {
       manifest.readAsStringSync(),
       owners: owners,
       read: (path) {
-        final file = File(toolInputs[path] ?? path);
-        return file.existsSync() ? file.readAsStringSync() : null;
+        final toolFile = toolInputs[path] ?? File.fromUri(Uri.file(path));
+        return toolFile.existsSync() ? toolFile.readAsStringSync() : null;
       },
     );
     for (final path in stale) stderr.writeln('STALE $path');
@@ -200,7 +215,7 @@ Future<void> main(List<String> arguments) async {
   for (final path in owners) {
     inputs.add(path);
     final unit = parseString(
-      content: File(path).readAsStringSync(),
+      content: File.fromUri(Uri.file(path)).readAsStringSync(),
       path: path,
     ).unit;
     for (final declaration in unit.declarations) {
@@ -269,7 +284,7 @@ Future<void> main(List<String> arguments) async {
         };
         if (stub != null) {
           inputs.add(stub);
-          source = File(stub).readAsStringSync();
+          source = File.fromUri(Uri.file(stub)).readAsStringSync();
         }
         if (source == null)
           throw FormatException(
@@ -314,7 +329,7 @@ Future<void> main(List<String> arguments) async {
           _ => '',
         },
         'name': entry.key,
-        'source': File(stub).readAsStringSync(),
+        'source': File.fromUri(Uri.file(stub)).readAsStringSync(),
         'source_path': stub,
         'aliases': {
           ...switch (options['aliases']) {
@@ -336,10 +351,12 @@ Future<void> main(List<String> arguments) async {
   }
   final hashes = {
     for (final path in inputs.toList()..sort())
-      path: optionalInputs.contains(path) && !File(path).existsSync()
+      path:
+          optionalInputs.contains(path) &&
+              !File.fromUri(Uri.file(path)).existsSync()
           ? null
           : digest(path),
-    for (final entry in toolInputs.entries) entry.key: digest(entry.value),
+    for (final entry in toolInputs.entries) entry.key: digest(entry.value.path),
   };
   final process = await Process.start(
     Platform.environment['HOSTGEN_PYTHON'] ?? 'python3',
@@ -370,7 +387,7 @@ Future<void> main(List<String> arguments) async {
       'schema': 2,
       'owners': owners,
       'declaredNames': (jobs.expand((job) {
-        final artifact = jsonDecode(File(artifactPath(job, 'declarations.json')).readAsStringSync());
+        final artifact = jsonDecode(File.fromUri(Uri.file(artifactPath(job, 'declarations.json'))).readAsStringSync());
         if (artifact case {'declarations': final List<Object?> declarations}) {
           return declarations.whereType<Map<String, Object?>>().map((d) => '${d['name']}');
         }

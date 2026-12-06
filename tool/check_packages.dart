@@ -43,15 +43,20 @@ PublishStatus publishStatus(String name, int code, String output) {
   return PublishStatus.failed;
 }
 
-// Package URIs anchor asset paths, including relative URI resolutions.
+// Asset paths use literal syntax instead of Dart expression evaluation.
 class _ArchiveReferences extends RecursiveAstVisitor<void> {
-  _ArchiveReferences(this.source, this.archives, this.initializers);
+  _ArchiveReferences(this.source, this.archives, this.content);
   final Uri source;
   final Map<String, Set<String>> archives;
-  final Map<String, Expression?> initializers;
+  final String content;
   final references = <Uri>{};
   final files = <Uri>{};
-  final evaluating = <String>{};
+  final assetNames = <String>{};
+
+  Never reject(AstNode node, String reason) {
+    final line = '\n'.allMatches(content.substring(0, node.offset)).length + 1;
+    throw StateError('$source:$line $reason: ${node.toSource()}');
+  }
 
   Uri? packaged(String value) {
     final uri = Uri.tryParse(value);
@@ -64,112 +69,96 @@ class _ArchiveReferences extends RecursiveAstVisitor<void> {
     );
   }
 
-  T? binding<T>(String name, T? Function(Expression?) evaluate) {
-    if (!evaluating.add(name)) return null;
-    try {
-      return evaluate(initializers[name]);
-    } finally {
-      evaluating.remove(name);
-    }
+  String? receiver(Expression? expression) =>
+      expression?.toSource().split('.').last;
+
+  String literal(Expression expression) {
+    final value = expression is StringLiteral ? expression.stringValue : null;
+    if (value == null)
+      reject(expression, 'asset argument requires a string literal');
+    return value;
   }
 
-  String? identifier(Expression? expression) => switch (expression) {
-    SimpleIdentifier() => expression.name,
-    PrefixedIdentifier() => expression.toSource(),
-    PropertyAccess() => expression.toSource(),
-    _ => null,
-  };
+  List<String> arguments(ArgumentList node) => [
+    for (final argument in node.arguments) literal(argument.argumentExpression),
+  ];
 
-  bool parameterShadows(Expression expression, String name) {
-    for (
-      AstNode? scope = expression.parent;
-      scope != null;
-      scope = scope.parent
-    ) {
-      final parameters = switch (scope) {
-        FunctionExpression() => scope.parameters,
-        MethodDeclaration() => scope.parameters,
-        ConstructorDeclaration() => scope.parameters,
-        _ => null,
-      };
-      if (parameters?.parameters.any(
-            (parameter) => parameter.name?.lexeme == name.split('.').first,
-          ) ??
-          false) {
-        return true;
-      }
+  // Only inline literal roots can anchor relative archive references.
+  Uri root(Expression? expression, AstNode call) {
+    if (expression is ParenthesizedExpression)
+      return root(expression.expression, call);
+    if (expression is AwaitExpression) return root(expression.expression, call);
+    if (expression is PostfixExpression && expression.operator.lexeme == '!') {
+      return root(expression.operand, call);
     }
-    return false;
+    if (expression is MethodInvocation &&
+        receiver(expression.target) == 'Isolate' &&
+        expression.methodName.name == 'resolvePackageUri' &&
+        expression.argumentList.arguments.length == 1) {
+      return root(
+        expression.argumentList.arguments.single.argumentExpression,
+        call,
+      );
+    }
+    if (expression is MethodInvocation &&
+        receiver(expression.target) == 'Uri' &&
+        expression.methodName.name == 'parse' &&
+        expression.argumentList.arguments.length == 1) {
+      final value = literal(
+        expression.argumentList.arguments.single.argumentExpression,
+      );
+      final uri = packaged(value);
+      if (uri != null) return uri;
+    }
+    reject(expression ?? call, 'asset base requires inline Uri.parse literal');
   }
 
-  Set<String>? strings(Expression? expression) {
+  bool asset(Expression? expression) {
+    if (expression == null) return false;
     if (expression is StringLiteral) {
-      final value = expression.stringValue;
-      return value == null ? null : {value};
+      return expression.stringValue?.startsWith('package:') ?? false;
     }
-    if (expression is ParenthesizedExpression) {
-      return strings(expression.expression);
+    if (expression is SimpleIdentifier)
+      return assetNames.contains(expression.name);
+    if (expression is PrefixedIdentifier) {
+      return assetNames.contains(expression.identifier.name) ||
+          asset(expression.prefix);
     }
-    final name = identifier(expression);
-    if (name != null) {
-      if (parameterShadows(expression!, name)) return null;
-      return binding(name, strings);
-    }
-    if (expression is SwitchExpression) {
-      final values = <String>{};
-      for (final branch in expression.cases) {
-        if (branch.expression is ThrowExpression) continue;
-        final selected = strings(branch.expression);
-        if (selected == null) return null;
-        values.addAll(selected);
-      }
-      return values.isEmpty ? null : values;
-    }
-    if (expression is BinaryExpression && expression.operator.lexeme == '+') {
-      final left = strings(expression.leftOperand);
-      final right = strings(expression.rightOperand);
-      if (left != null && right != null) {
-        return {
-          for (final a in left)
-            for (final b in right) '$a$b',
-        };
-      }
-    }
-    return null;
-  }
-
-  Uri? evaluate(Expression? expression) {
-    final identifierName = identifier(expression);
-    if (identifierName != null) {
-      if (parameterShadows(expression!, identifierName)) return null;
-      final key = initializers.containsKey(identifierName)
-          ? identifierName
-          : identifierName.split('.').last;
-      return binding(key, evaluate);
-    }
-    if (expression is ParenthesizedExpression) {
-      return evaluate(expression.expression);
+    if (expression is PropertyAccess) {
+      return assetNames.contains(expression.propertyName.name) ||
+          asset(expression.target);
     }
     if (expression is MethodInvocation) {
-      final args = expression.argumentList.arguments;
+      final target = expression.realTarget;
       final name = expression.methodName.name;
-      final argument = args.firstOrNull?.argumentExpression;
-      final values = strings(argument);
-      final value = values?.length == 1 ? values!.single : null;
-      if (name == 'resolvePackageUri' && args.length == 1) {
-        return evaluate(args.single.argumentExpression);
+      if (const {
+        'readAsStringSync',
+        'readAsBytesSync',
+        'existsSync',
+      }.contains(name)) {
+        return false;
       }
-      if (name == 'parse' &&
-          expression.target?.toSource() == 'Uri' &&
-          value != null) {
-        return packaged(value);
+      if ((receiver(target) == 'Uri' && name == 'parse') ||
+          (receiver(target) == 'Isolate' && name == 'resolvePackageUri') ||
+          (receiver(target) == 'File' && name == 'fromUri')) {
+        return expression.argumentList.arguments.any(
+          (a) => asset(a.argumentExpression),
+        );
       }
-      if (name == 'resolve' && value != null) {
-        return evaluate(expression.target)?.resolve(value);
-      }
+      return asset(target);
     }
-    if (expression is AwaitExpression) return evaluate(expression.expression);
-    return null;
+    final finder = _AssetUse(this);
+    expression.visitChildren(finder);
+    return finder.found;
+  }
+
+  void collect(CompilationUnit unit) {
+    final collector = _AssetNames(this);
+    var count = -1;
+    while (count != assetNames.length) {
+      count = assetNames.length;
+      unit.accept(collector);
+    }
   }
 
   void directive(StringLiteral literal) {
@@ -205,22 +194,73 @@ class _ArchiveReferences extends RecursiveAstVisitor<void> {
   @override
   void visitMethodInvocation(MethodInvocation node) {
     final name = node.methodName.name;
-    if (name == 'resolve' ||
-        (name == 'parse' && node.target?.toSource() == 'Uri')) {
-      final args = node.argumentList.arguments;
-      final values = args.length == 1
-          ? strings(args.single.argumentExpression)
-          : null;
-      require(values != null, '$source cannot evaluate asset reference: $node');
-      if (name == 'resolve') {
-        final base = evaluate(node.target);
-        require(base != null, '$source cannot evaluate asset base: $node');
-        references.addAll(values!.map(base!.resolve));
-      } else {
-        references.addAll(values!.map((value) => packaged(value)!));
+    final target = node.realTarget;
+    if (name == 'resolve' || name == 'resolveUri') {
+      final values = arguments(node.argumentList);
+      if (values.length != 1)
+        reject(node, 'asset resolution requires one literal');
+      final base = root(target, node);
+      final uri = packaged(values.single);
+      if (uri == null) reject(node, 'invalid asset URI');
+      references.add(base.resolveUri(uri));
+    } else if (receiver(target) == 'Uri' && name == 'file') {
+      if (node.argumentList.arguments.any(
+        (argument) => asset(argument.argumentExpression),
+      )) {
+        reject(node, 'unsupported Uri-producing call on asset base');
+      }
+    } else if (receiver(target) == 'Uri') {
+      if (name != 'parse') reject(node, 'unsupported Uri-producing call');
+      final values = arguments(node.argumentList);
+      if (values.length != 1) reject(node, 'Uri.parse requires one literal');
+      final uri = packaged(values.single);
+      if (uri == null) reject(node, 'invalid asset URI');
+      references.add(uri);
+    } else if (const {'File', 'Directory', 'Uri'}.contains(name)) {
+      constructor(name, null, node.argumentList, node);
+    } else if (asset(target)) {
+      arguments(node.argumentList);
+      if (!const {
+        'readAsStringSync',
+        'readAsBytesSync',
+        'existsSync',
+      }.contains(name)) {
+        reject(node, 'unsupported call on asset base');
       }
     }
     super.visitMethodInvocation(node);
+  }
+
+  void constructor(String type, String? name, ArgumentList args, AstNode node) {
+    type = type.split('.').last;
+    if (!const {'File', 'Directory', 'Uri'}.contains(type)) return;
+    if (name != null) reject(node, 'unsupported path constructor');
+    final values = arguments(args);
+    if (type == 'Uri') {
+      if (args.arguments.length != 1 ||
+          args.arguments.single is! NamedArgument ||
+          (args.arguments.single as NamedArgument).name.lexeme != 'path') {
+        reject(node, 'Uri requires one literal path');
+      }
+    } else if (values.length != 1) {
+      reject(node, '$type requires one literal path');
+    }
+    for (final value in values) {
+      final uri = packaged(value);
+      if (uri == null) reject(node, 'invalid asset path');
+      references.add(uri);
+    }
+  }
+
+  @override
+  void visitInstanceCreationExpression(InstanceCreationExpression node) {
+    constructor(
+      node.constructorName.type.toSource(),
+      node.constructorName.name?.name,
+      node.argumentList,
+      node,
+    );
+    super.visitInstanceCreationExpression(node);
   }
 
   void validate() {
@@ -249,25 +289,55 @@ class _ArchiveReferences extends RecursiveAstVisitor<void> {
   }
 }
 
-class _Initializers extends RecursiveAstVisitor<void> {
-  _Initializers(this.values);
-  final Map<String, Expression?> values;
+// Asset provenance is conservative across scopes and never resolves constants.
+class _AssetUse extends RecursiveAstVisitor<void> {
+  _AssetUse(this.owner);
+  final _ArchiveReferences owner;
+  bool found = false;
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    found |= owner.asset(node);
+  }
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    found |= owner.assetNames.contains(node.name);
+  }
+
+  @override
+  void visitSimpleStringLiteral(SimpleStringLiteral node) {
+    found |= node.value.startsWith('package:');
+  }
+
+  @override
+  void visitAdjacentStrings(AdjacentStrings node) {
+    found |= node.stringValue?.startsWith('package:') ?? false;
+  }
+}
+
+class _AssetNames extends RecursiveAstVisitor<void> {
+  _AssetNames(this.owner);
+  final _ArchiveReferences owner;
 
   @override
   void visitVariableDeclaration(VariableDeclaration node) {
-    if (node.initializer case final initializer?) {
-      final name = node.name.lexeme;
-      final declaration = node.parent as VariableDeclarationList;
-      final value = declaration.isConst || declaration.isFinal
-          ? initializer
-          : null;
-      values[name] = values.containsKey(name) ? null : value;
-      final owner = node.thisOrAncestorOfType<ClassDeclaration>();
-      if (node.parent?.parent is FieldDeclaration && owner != null) {
-        values['${owner.namePart.typeName.lexeme}.$name'] = value;
-      }
-    }
+    if (owner.asset(node.initializer)) owner.assetNames.add(node.name.lexeme);
     super.visitVariableDeclaration(node);
+  }
+
+  @override
+  void visitAssignmentExpression(AssignmentExpression node) {
+    if (owner.asset(node.rightHandSide)) {
+      final target = node.leftHandSide;
+      owner.assetNames.add(switch (target) {
+        SimpleIdentifier() => target.name,
+        PrefixedIdentifier() => target.identifier.name,
+        PropertyAccess() => target.propertyName.name,
+        _ => target.toSource(),
+      });
+    }
+    super.visitAssignmentExpression(node);
   }
 }
 
@@ -290,9 +360,8 @@ void checkArchiveReferences(
       '$source has invalid Dart: ${parsed.errors}',
     );
     final unit = parsed.unit;
-    final initializers = <String, Expression?>{};
-    unit.accept(_Initializers(initializers));
-    final visitor = _ArchiveReferences(source, archives, initializers);
+    final visitor = _ArchiveReferences(source, archives, entry.value);
+    visitor.collect(unit);
     for (final directive in unit.directives.whereType<UriBasedDirective>()) {
       visitor.directive(directive.uri);
       if (directive is NamespaceDirective) {

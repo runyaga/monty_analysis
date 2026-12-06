@@ -10,7 +10,21 @@ import 'package:test/test.dart';
 class BindingsFixture extends AnalysisRuleTest {
   @override
   void setUp() {
-    rule = MontyBindings(Uri.parse('file:///tool/lib/src/hostgen/'));
+    rule = MontyBindings({
+      '@monty_analysis/emit.py': Uri.parse(
+        'file:///tool/lib/src/hostgen/emit.py',
+      ),
+      '@monty_analysis/hostgen.dart': Uri.parse(
+        'file:///tool/lib/src/hostgen/hostgen.dart',
+      ),
+      '@monty_analysis/manifest.dart': Uri.parse(
+        'file:///tool/lib/src/hostgen/manifest.dart',
+      ),
+      '@monty_analysis/pubspec.yaml': Uri.parse('file:///tool/pubspec.yaml'),
+      '@monty_analysis/bin/hostgen.dart': Uri.parse(
+        'file:///tool/bin/hostgen.dart',
+      ),
+    });
     newPackage('dart_monty').addFile('lib/dart_monty.dart', '''
 class ExternalFunction {
   ExternalFunction(String name, int Function() callback);
