@@ -14,3 +14,5 @@ __pycache__/
 /LOG.md
 /pubspec.lock
 /pubspec_overrides.yaml
+
+/lib/src/literal_check/

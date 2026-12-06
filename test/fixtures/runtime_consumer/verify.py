@@ -8,12 +8,16 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parent
 RUNTIME = Path(os.environ.get('DART_MONTY2_PATH', ROOT.parents[3] / 'dart_monty2')).expanduser().resolve()
+def unavailable(message):
+    required = os.environ.get('MONTY_ANALYSIS_REQUIRE_RUNTIME') == '1'
+    print(('FAIL: ' if required else 'SKIP: ') + message)
+    raise SystemExit(1 if required else 0)
+
+
 if not shutil.which('dart'):
-    print('SKIP: runtime consumer requires dart on PATH')
-    raise SystemExit(0)
+    unavailable('runtime consumer requires dart on PATH')
 if not (RUNTIME / 'packages/dart_monty/pubspec.yaml').is_file():
-    print('SKIP: runtime consumer requires dart_monty2; set DART_MONTY2_PATH to its checkout')
-    raise SystemExit(0)
+    unavailable('runtime consumer requires dart_monty2; set DART_MONTY2_PATH to its checkout')
 
 
 def run(*args):

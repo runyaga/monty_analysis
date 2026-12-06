@@ -1,0 +1,48 @@
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      MONTY_ANALYSIS_REQUIRE_RUNTIME: '1'
+      DART_MONTY2_PATH: ${{ github.workspace }}/dart_monty2
+    defaults:
+      run:
+        working-directory: monty_analysis
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: monty_analysis
+      - uses: actions/checkout@v4
+        with:
+          repository: runyaga/dart_monty2
+          path: dart_monty2
+          token: ${{ secrets.DART_MONTY2_TOKEN }}
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: '3.14.0'
+      - run: dart pub get
+      - name: Resolve plugin dependencies
+        run: |
+          printf 'dependency_overrides:\n  monty_analysis:\n    path: ..\n' > plugin/pubspec_overrides.yaml
+          cd plugin
+          dart pub get
+      - run: dart analyze --fatal-infos
+      - run: dart test
+      - run: dart analyze --fatal-infos
+        working-directory: monty_analysis/plugin
+      - run: dart test
+        working-directory: monty_analysis/plugin
+      - run: python3 -m unittest discover -s test -p 'test*.py'
+      - run: python3 test/fixtures/runtime_consumer/verify.py
+      - name: Check hosted packages
+        run: |
+          status=0
+          dart run tool/check_packages.dart || status=$?
+          if [ "$status" -ne 0 ] && [ "$status" -ne 69 ]; then
+            exit "$status"
+          fi

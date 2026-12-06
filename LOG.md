@@ -832,3 +832,38 @@ Acceptance output tails, all exit 0:
 - `dart --suppress-analytics test`: `00:15 +12 ~1: All tests passed!`.
 
 One native checker test skips because its generated native asset is absent.
+
+## 2026-12-05 Packaging boundary and CI
+
+Owner decisions: MIT license, version 0.160.0, and public repository `runyaga/monty_analysis`.
+The plugin analyzer constraint is `>=14.3.0 <15.0.0`.
+`analysis_server_plugin` pins analyzer exactly, so the plugin follows its pin within that range.
+The default plugin registers binding checks. Both package archives exclude the deferred native literal checker.
+The package gate checks Dart imports, package asset URIs, and relative asset resolutions against archive contents.
+Hostgen accepts scalar modules without a supplement. Its CLI regression checks generation and freshness.
+
+`tool/check_packages.dart --local-hosted` serves the staged tool archive through a temporary local hosted server.
+The staged plugin resolves hosted dependencies through `PUB_HOSTED_URL` and an isolated cache.
+The server proxies other package metadata to pub.dev. Its temporary archive and cache are removed after validation.
+Worktree validation retains the normal hosted environment and warning checks.
+
+CI runs root and plugin analysis and tests, Python tests, runtime consumers, and package checks.
+The workflow accepts package exit 69 while the hosted tool remains unpublished. Other failures stop CI.
+The SDK pin is 3.14.0, matching pubspec.yaml.
+`runyaga/dart_monty2` is private. Its sibling checkout requires the `DART_MONTY2_TOKEN` secret.
+CI sets `MONTY_ANALYSIS_REQUIRE_RUNTIME=1`, so missing runtime prerequisites fail instead of skip.
+
+Validation tails:
+
+- Root `dart analyze --fatal-infos`: `No issues found!`.
+- Plugin `dart analyze --fatal-infos`: `No issues found!`.
+- Root `dart test`: `+16 ~1: All tests passed!`. The deferred native checker test skips without native assets.
+- Plugin `dart test`: `+36: All tests passed!`.
+- Required-runtime Python unittest discovery: `Ran 70 tests`, `OK`.
+- Required standalone runtime consumer: `PASS: analyzer rejects generated sync callback returning Future<HostOptional<int>> (class)`.
+- Worktree package check: exit 65. Pub reports the modified hostgen file as a dirty-tree warning.
+- Copied-tree package check: exit 69, `BLOCKED_ON_PUBLISH: publish monty_analysis before the plugin.`
+- Copied-tree local rehearsal: exit 0. Both hosted dry runs report zero warnings. The plugin fetches the staged archive.
+- Workflow YAML parses. Its push and pull_request triggers and SDK pin pass the local assertions.
+
+No staging, commit, publication, tag, or emitter edit occurs in this task.

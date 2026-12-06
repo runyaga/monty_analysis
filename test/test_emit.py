@@ -256,9 +256,14 @@ async def fetch(value: Value) -> bytes:
     def test_public_runtime_consumer(self):
         fixture = Path(__file__).parent / 'fixtures/runtime_consumer'
         runtime = Path(os.environ.get('DART_MONTY2_PATH', fixture.resolve().parents[3] / 'dart_monty2'))
+        required = os.environ.get('MONTY_ANALYSIS_REQUIRE_RUNTIME') == '1'
         if not shutil.which('dart'):
+            if required:
+                self.fail('runtime consumer requires dart on PATH')
             self.skipTest('runtime consumer requires dart on PATH')
         if not (runtime / 'packages/dart_monty/pubspec.yaml').is_file():
+            if required:
+                self.fail('runtime consumer requires dart_monty2; set DART_MONTY2_PATH')
             self.skipTest('runtime consumer requires dart_monty2; set DART_MONTY2_PATH')
         result = subprocess.run([sys.executable, str(fixture / 'verify.py')], text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

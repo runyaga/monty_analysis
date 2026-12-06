@@ -9,6 +9,70 @@ void main() {
       'could not find package monty_analysis at https://pub.dev, '
       'version solving failed';
 
+  final archives = <String, Set<String>>{
+    tool: {
+      'lib/src/hostgen/emit.py',
+      'lib/src/hostgen/hostgen.dart',
+      'pubspec.yaml',
+    },
+    plugin: {'lib/main.dart'},
+  };
+  test('archive references include imports and package assets', () {
+    for (final source in [
+      "import 'missing.dart';",
+      "final asset = Uri.parse('package:monty_analysis/src/literal_check/rule.dart');",
+    ]) {
+      expect(
+        () => checkArchiveReferences(tool, {'lib/main.dart': source}, archives),
+        throwsStateError,
+      );
+    }
+  });
+  test('relative assets resolve from the installed package directory', () {
+    const prefix = """
+final entry = Isolate.resolvePackageUri(
+  Uri.parse('package:monty_analysis/src/hostgen/emit.py'));
+""";
+    checkArchiveReferences(plugin, {
+      'lib/main.dart':
+          """
+$prefix
+final assets = entry.resolve('./');
+final tool = assets.resolve('hostgen.dart');
+final spec = entry.resolve(switch (name) {
+  'config' => '../../../pubspec.yaml',
+  _ => name,
+});
+""",
+    }, archives);
+    for (final missing in [
+      '../literal_check/driver.dart',
+      '../../../native/check_only/assets.json',
+      '../../../missing.yaml',
+    ]) {
+      expect(
+        () => checkArchiveReferences(plugin, {
+          'lib/main.dart':
+              "$prefix\nfinal missing = entry.resolve('$missing');",
+        }, archives),
+        throwsStateError,
+      );
+    }
+  });
+  test('archive references reject excluded switch-selected assets', () {
+    expect(
+      () => checkArchiveReferences(tool, {
+        'lib/main.dart': """
+final asset = Uri.parse('package:monty_analysis/src/hostgen/emit.py');
+final config = asset.resolve(switch (name) {
+  'config' => '../../../missing.yaml',
+  _ => name,
+});
+""",
+      }, archives),
+      throwsStateError,
+    );
+  });
   test('success requires exit zero and an explicit zero warning count', () {
     expect(
       publishStatus(tool, 0, 'Package has 0 warnings.'),

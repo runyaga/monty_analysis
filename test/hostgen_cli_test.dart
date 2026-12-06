@@ -7,6 +7,37 @@ void main() {
   final root = Directory.current.path;
   final config = File('$root/.dart_tool/package_config.json').uri;
   final dart = File('${File(Platform.resolvedExecutable).parent.path}/dart');
+  test('scalar module runs without a supplement', () async {
+    final directory = Directory.systemTemp.createTempSync('hostgen-scalar-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    File('${directory.path}/pubspec.yaml').writeAsStringSync('''
+name: scalar_consumer
+environment:
+  sdk: ^3.14.0
+dart_monty:
+  hostgen:
+    scalar:
+      integers: int
+      library: scalar.dart
+      stubs: scalar.pyi
+''');
+    File('${directory.path}/scalar.dart').writeAsStringSync('library;');
+    File('${directory.path}/scalar.pyi')
+        .writeAsStringSync('def add(x: int, y: int) -> int: ...\n');
+    for (final check in [false, true]) {
+      final result = await Process.run(Platform.resolvedExecutable, [
+        '--packages=${config.toFilePath()}',
+        '$root/bin/hostgen.dart',
+        if (check) '--check',
+      ], workingDirectory: directory.path);
+      expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+    }
+    expect(File('${directory.path}/scalar.g.dart').existsSync(), isTrue);
+    final manifest = jsonDecode(
+      File('${directory.path}/hostgen.manifest.json').readAsStringSync(),
+    ) as Map<String, Object?>;
+    expect((manifest['inputs'] as Map).containsKey('null'), isFalse);
+  });
   for (final inline in [true, false]) {
     test('${inline ? 'inline' : 'file'} workflow freshness', () async {
       final directory = Directory.systemTemp.createTempSync('hostgen-cli-');

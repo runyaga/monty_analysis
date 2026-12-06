@@ -13,7 +13,6 @@ import 'package:analyzer/file_system/file_system.dart';
 import 'package:yaml/yaml.dart';
 
 import 'package:monty_analysis/src/hostgen/manifest.dart';
-import 'package:monty_analysis/src/literal_check/rule.dart';
 
 final plugin = MontyPlugin();
 
@@ -29,15 +28,6 @@ class MontyPlugin extends Plugin {
     if (entry == null) throw StateError('Plugin package assets absent');
     final assets = entry.resolve('./');
     registry.registerWarningRule(MontyBindings(assets));
-    final config = await Isolate.packageConfig;
-    if (config == null) throw StateError('Plugin package configuration absent');
-    registry.registerWarningRule(
-      PythonLiterals(
-        entry.resolve('../literal_check/driver.dart'),
-        entry.resolve('../../../native/check_only/assets.json'),
-        config,
-      ),
-    );
   }
 }
 
