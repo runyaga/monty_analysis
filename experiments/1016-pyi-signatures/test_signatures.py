@@ -44,6 +44,15 @@ class SignatureTests(unittest.TestCase):
         self.assertEqual(value['status'], 'partial')
         self.assertEqual([f['qualified_name'] for f in value['functions']], ['identity', 'decorate', 'Box.method'])
 
+    def test_class_assignments(self):
+        value = self.extract('class_assignments.pyi')
+        source = (HERE / 'fixtures/class_assignments.pyi').read_bytes()
+        spans = [source[item['span'][0]:item['span'][1]].decode() for item in value['unsupported']]
+        self.assertEqual(spans, ['KIND = "http"', '__slots__ = ("x",)',
+                                 'alias = fetch', 'type Result = int', 'VALUE = 1'])
+        self.assertEqual(value['status'], 'partial')
+        self.assertEqual([f['qualified_name'] for f in value['functions']], ['Client.fetch'])
+
     def test_type_alias(self):
         value = self.extract('type_alias.pyi')
         self.assertEqual(value['status'], 'extracted')

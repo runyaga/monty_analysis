@@ -6,7 +6,7 @@ import 'package:crypto/crypto.dart';
 
 const checkerRevision = '46a2daa8a6273216bd3969d23576bfcfa998b460';
 const checkerSourceHash =
-    '47675956ec26dfa6344c7acab157fa27089ff1fd9c8c5118d2eaa6fe937ab52e';
+    '7b342aef13e5adb9be96a0f97bf91b2425ae87b413f2f5416eaebac5c29bb0ab';
 
 Future<void> main(List<String> arguments) async {
   try {

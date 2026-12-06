@@ -1,0 +1,5 @@
+$ cd /Users/runyaga/dev/dm2-wt/ma-p8b
+$ env CARGO_HOME=/tmp/1016-cargo-home cargo build --offline --locked --release --manifest-path native/check_only/Cargo.toml --target-dir native/check_only/target
+    Finished `release` profile [optimized] target(s) in 0.10s
+
+exit=0

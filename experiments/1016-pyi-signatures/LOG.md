@@ -151,3 +151,48 @@ The native bridge test fails against the refreshed asset with `Bad state: invali
 That consumer needs a hash-contract update before it accepts these rebuilt workers.
 `evidence/review-native-dart-test.txt` records the failure. FINDINGS.md names this remaining integration risk.
 HTTP transfer and installation on other operating systems retain their documented evidence limits.
+
+## 2026-12-06: final carbon review fixes F1 through F6
+
+I read `/Users/runyaga/dev/dm2-wt/out/agy-1016-p8b3/summary.md` and `response.md`.
+The red tests precede each code fix. All edits remain uncommitted.
+Factory queries: `1016 pyi signatures class assignments` and `check_only_install worker timeout stdout`.
+No prior decision found for these fixes. Existing code and tests define the current behavior.
+
+F1 updates the Dart driver source hash after the final Rust source change.
+The staged 1.7.0 asset passes `test/native_checker_test.dart` without skips.
+`evidence/final-red-native-dart.txt` and `evidence/final-native-dart.txt` record the red and green runs.
+
+F2 treats a file URI authority as a Windows path context.
+The path test covers relative slash and backslash paths against a UNC manifest URI.
+`evidence/final-red-paths.txt` and `evidence/final-paths.txt` record the red and green runs.
+
+F3 emits unsupported spans for class assignments and class aliases, including nested class members.
+The fixture checks exact spans for attributes, slots, method aliases, and PEP 695 aliases.
+The output retains the method record and reports partial status.
+Module assignments and PEP 695 aliases remain resolution inputs. Annotated assignments retain their unsupported spans.
+`evidence/final-red-signatures.txt` records the missing spans before the fix.
+Nine signature tests pass on each rebuilt worker.
+`evidence/final-signatures-1.6.0.txt` and `evidence/final-signatures-1.7.0.txt` record those runs.
+
+F4 and F5 replace FINDINGS.md transcript links with current commands, output, and exit codes.
+Both installer tests select the requested version and revision, including fake-worker lifecycle checks.
+Both versions pass both installer tests through the source and clean-copy AOT launchers.
+The four `evidence/final-installer-*` and `evidence/final-aot-*` transcripts record those runs.
+The reproduction block includes the 1.6.0 AOT invocation.
+`evidence/final-clean-consumer.txt` records offline resolution, all eight resolved packages, and AOT compilation.
+The JSON outputs, source digests, binary digests, linkage transcript, and metrics describe the rebuilt artifacts.
+
+F6 validates response schema and Monty pins before timeout stdout reaches the caller.
+The timeout cases reject malformed JSON, missing pins, wrong versions, and wrong revisions with empty stdout.
+Valid timeout responses retain stdout. Worker stderr precedes launcher errors.
+`evidence/final-red-installer.txt` records the unvalidated output before the fix.
+The source and AOT installer transcripts record the passing regression cases for both versions.
+
+Scoped Dart analysis passes. Whole-tree analysis reports 56 issues from unresolved plugin package imports.
+The full Dart suite reports 38 passes and seven loopback socket-permission failures, with no skips.
+The publish dry run excludes experiments and exits 69 because pub.dev is unreachable.
+The `final-analysis`, `final-whole-analysis`, `final-dart-suite`, and `final-publish-dry-run` transcripts record these results.
+Rust formatting, Dart formatting, and `git diff --check` pass.
+Generated binaries and caches stay ignored. HTTP transfer and other operating systems retain their documented evidence limits.
+The primary asset and driver target 1.7.0. Production work for the 0.160 pin still requires 1.6.0 selection.

@@ -1,0 +1,5 @@
+$ cd /Users/runyaga/dev/dm2-wt/ma-p8b
+$ env RECORD_CWD=unused dart --suppress-analytics run tool/check_only_install/test/asset_path_test.dart
+PASS asset paths
+
+exit=0

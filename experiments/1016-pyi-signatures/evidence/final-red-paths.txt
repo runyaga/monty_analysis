@@ -1,0 +1,12 @@
+$ cd /Users/runyaga/dev/dm2-wt/ma-p8b/tool/check_only_install
+$ dart --suppress-analytics run test/asset_path_test.dart
+Unhandled exception:
+Unsupported operation: Cannot extract a non-Windows file path from a file URI with an authority
+#0      _SimpleUri._toFilePath (dart:core/uri.dart:5086:7)
+#1      _SimpleUri.toFilePath (dart:core/uri.dart:5080:11)
+#2      assetUri (file:///Users/runyaga/dev/dm2-wt/ma-p8b/tool/check_only_install/bin/check_only_install.dart:35:41)
+#3      main (file:///Users/runyaga/dev/dm2-wt/ma-p8b/tool/check_only_install/test/asset_path_test.dart:27:30)
+#4      _delayEntrypointInvocation.<anonymous closure> (dart:isolate-patch/isolate_patch.dart:313:19)
+#5      _RawReceivePort._handleMessage (dart:isolate-patch/isolate_patch.dart:192:12)
+
+exit=255

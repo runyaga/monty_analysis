@@ -1,0 +1,30 @@
+$ cd /Users/runyaga/dev/dm2-wt/ma-p8b
+$ dart --suppress-analytics pub publish --dry-run
+Resolving dependencies...
+Downloading packages...
+  shelf_packages_handler 3.0.2 (3.0.3 available)
+  shelf_static 1.2.0 (1.2.1 available)
+Got dependencies!
+2 packages have newer versions incompatible with dependency constraints.
+Try `dart pub outdated` for more information.
+Publishing monty_analysis 0.160.0 to https://pub.dev:
+├── CHANGELOG.md (<1 KB)
+├── LICENSE (1 KB)
+├── README.md (6 KB)
+├── analysis_options.yaml (<1 KB)
+├── bin
+│   └── hostgen.dart (<1 KB)
+├── lib
+│   └── src
+│       ├── hostgen
+│       │   ├── emit.py (82 KB)
+│       │   ├── hostgen.dart (13 KB)
+│       │   └── manifest.dart (1 KB)
+│       ├── package_asset.dart (1 KB)
+│       └── workspace_io.dart (<1 KB)
+└── pubspec.yaml (<1 KB)
+
+Total compressed archive size: 28 KB.
+Got socket error trying to find package monty_analysis at https://pub.dev.
+
+exit=69

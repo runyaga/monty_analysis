@@ -1,0 +1,484 @@
+$ git -C /Users/runyaga/dev/monty show 3f89dcbf82071896efb5e3ded507db4191e8d829:Cargo.toml
+74: monty-typeshed = { path = "crates/monty-typeshed", version = "=1.6.0" }
+75: # ruff, ty and related crates
+76: ruff_python_parser = "0.0.14"
+77: ruff_python_stdlib = "0.0.14"
+78: ruff_python_ast = "0.0.14"
+79: ruff_python_codegen = "0.0.14"
+80: ruff_source_file = "0.0.14"
+81: ruff_text_size = "0.0.14"
+82: ruff_db = { version = "0.0.14", features = ["serde"] }
+83: ty_python_semantic = "0.0.14"
+84: ty_python_core = "0.0.14"
+85: ty_module_resolver = "0.0.14"
+86: ty_vendored = "0.0.14"
+87: # salsa version matches the version ruff uses
+88: salsa = { version = "0.28.2", default-features = false, features = [
+89:     "compact_str",
+90:     "macros",
+91:     "salsa_unstable",
+92:     "inventory",
+93: ] }
+94: # Unicode general-category lookup, for CPython-compatible `str.isprintable`
+exit=0
+
+$ git -C /Users/runyaga/dev/monty show 3f89dcbf82071896efb5e3ded507db4191e8d829:crates/monty-type-checking/src/lib.rs
+1: #![doc = include_str!("../README.md")]
+2: 
+3: mod db;
+4: mod imports;
+5: mod type_check;
+6: 
+7: pub use crate::{
+8:     imports::{ImportedModule, SnippetImports, scan_imports},
+9:     type_check::{SourceFile, TypeCheckContext, TypeChecker, TypeCheckingDiagnostics},
+10: };
+exit=0
+
+$ git -C /Users/runyaga/dev/monty show 3f89dcbf82071896efb5e3ded507db4191e8d829:crates/monty-type-checking/src/db.rs
+2: 
+3: use monty_types::allocate_into_baseline;
+4: use ruff_db::{
+5:     Db as SourceDb,
+6:     diagnostic::Diagnostic,
+7:     files::{File, FileRootKind, Files},
+9:     vendored::VendoredFileSystem,
+10: };
+11: use ruff_python_ast::PythonVersion;
+12: use ty_module_resolver::{Db as ModuleResolverDb, FallibleStrategy, SearchPathSettings};
+13: use ty_python_core::{
+14:     Db as PythonCoreDb, ProgramFile,
+15:     platform::PythonPlatform,
+16:     program::{Program, ProgramSettings},
+17: };
+18: use ty_python_semantic::{
+19:     AnalysisSettings, Db, PythonVersionSource, PythonVersionWithSource, check_file_unwrap, default_lint_registry,
+20:     dependency::DependencyMetadata,
+21:     lint::{LintRegistry, RuleSelection},
+22: };
+23: 
+24: /// Very simple in-memory salsa/ty database.
+25: ///
+26: /// Mostly taken from
+27: /// https://github.com/astral-sh/ruff/blob/7bacca9b625c2a658470afd99a0bf0aa0b4f1dbb/crates/ty_python_semantic/src/db.rs#L51
+28: ///
+29: /// ## Lifetime invariant
+30: ///
+31: /// Each `MemoryDb` owns a unique Salsa storage. It must never be cloned or shared
+32: /// with another live handle because Salsa setters require
+33: /// exclusive access to the underlying `Arc<Zalsa>`. `MemoryDb` therefore deliberately
+34: /// does not implement `Clone`; the only `Db::dyn_clone` requirement is satisfied by a
+35: /// panicking implementation, since that hook is reached only by ty's autofix pipeline
+36: /// — a code path monty never drives.
+37: #[salsa::db]
+38: pub(crate) struct MemoryDb {
+39:     storage: salsa::Storage<Self>,
+40:     files: Files,
+41:     system: TestSystem,
+42:     vendored: VendoredFileSystem,
+46: }
+47: 
+48: impl fmt::Debug for MemoryDb {
+49:     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+50:         f.debug_struct("MemoryDb")
+51:             .field("files", &self.files)
+52:             .field("system", &self.system)
+53:             .field("vendored", &self.vendored)
+65: pub(crate) const SRC_ROOT: &str = "/";
+66: 
+67: impl Default for MemoryDb {
+68:     /// Create a fresh database wired up for type checking under `SRC_ROOT`.
+69:     ///
+70:     /// Registers `SRC_ROOT` as a Salsa-tracked project root and installs the
+71:     /// `Program` settings needed by `check_file_unwrap`. Returning a db without this
+72:     /// setup would unwrap-panic the first time `check_file_unwrap` is called, so this
+73:     /// constructor is the only sanctioned way to build a `MemoryDb`.
+74:     fn default() -> Self {
+75:         let src_root = SystemPathBuf::from(SRC_ROOT);
+76:         // Typeshed and the lint registry outlive every session; the database and its caches do not.
+79: 
+80:         let mut db = Self {
+81:             storage: salsa::Storage::new(None),
+82:             system: TestSystem::default(),
+83:             program_settings: ProgramSettings::empty(&vendored),
+84:             vendored,
+109: 
+110: /// Database access needed to intern the configured program once.
+111: #[salsa::db]
+112: trait ProgramDb: Db {
+113:     /// Return the settings shared by all files in this database.
+114:     fn program_settings(&self) -> &ProgramSettings;
+116: 
+117: /// Return the cached program configured for the database.
+118: #[salsa::tracked(returns(copy))]
+119: fn program(db: &dyn ProgramDb) -> Program<'_> {
+120:     Program::from_settings(db, db.program_settings())
+121: }
+122: 
+123: impl DbWithTestSystem for MemoryDb {
+124:     fn test_system(&self) -> &TestSystem {
+125:         &self.system
+126:     }
+131: }
+132: 
+133: #[salsa::db]
+134: impl SourceDb for MemoryDb {
+135:     fn vendored(&self) -> &VendoredFileSystem {
+136:         &self.vendored
+137:     }
+146: }
+147: 
+148: #[salsa::db]
+149: impl PythonCoreDb for MemoryDb {
+150:     fn should_check_file(&self, file: File) -> bool {
+151:         !file.path(self).is_vendored_path()
+152:     }
+153: }
+154: 
+155: #[salsa::db]
+156: impl Db for MemoryDb {
+157:     fn check_file(&self, file: File) -> Vec<Diagnostic> {
+158:         if self.should_check_file(file) {
+159:             check_file_unwrap(self, self.program_file(file))
+197: 
+198:     fn dyn_clone(&self) -> Box<dyn Db> {
+199:         // `MemoryDb` intentionally does not implement `Clone`: each instance owns a
+200:         // unique Salsa storage and the pool relies on there being a single live
+201:         // handle. `dyn_clone` is only invoked by ty's autofix pipeline, which monty
+202:         // never drives, so reaching this code indicates a new caller has appeared
+203:         // upstream and the pool/db ownership model needs to be revisited.
+204:         panic!(
+205:             "MemoryDb::dyn_clone called — monty never drives ty's autofix pipeline, \
+206:              so this hook should be unreachable. If a new ty code path now calls \
+207:              dyn_clone, MemoryDb's single-owner invariant must be re-evaluated before \
+208:              implementing it."
+209:         );
+210:     }
+211: }
+212: 
+213: #[salsa::db]
+214: impl ModuleResolverDb for MemoryDb {}
+215: 
+216: #[salsa::db]
+217: impl ProgramDb for MemoryDb {
+218:     fn program_settings(&self) -> &ProgramSettings {
+219:         &self.program_settings
+220:     }
+221: }
+222: 
+223: #[salsa::db]
+224: impl salsa::Database for MemoryDb {}
+exit=0
+
+$ git -C /Users/runyaga/dev/monty show 3f89dcbf82071896efb5e3ded507db4191e8d829:crates/monty-type-checking/src/type_check.rs
+2: 
+3: use monty_types::{ModuleStub, TypeCheckingConfig, TypeCheckingFormat};
+4: use ruff_db::{
+5:     Db as _,
+6:     diagnostic::{
+7:         Annotation, Diagnostic, DiagnosticFormat, DiagnosticId, DisplayDiagnosticConfig, DisplayDiagnostics,
+12:     system::{DbWithWritableSystem as _, SystemPath, SystemPathBuf},
+13: };
+14: use ruff_python_stdlib::identifiers::is_identifier;
+15: use ruff_text_size::{TextRange, TextSize};
+16: use salsa::Setter as _;
+17: use ty_python_semantic::{Db as _, check_file_unwrap};
+18: 
+19: use crate::db::{MemoryDb, SRC_ROOT};
+20: 
+21: /// Definition of a source file.
+22: #[derive(Debug, Clone, Copy)]
+31:     /// Create a new source file.
+32:     #[must_use]
+33:     pub fn new(source_code: &'a str, path: &'a str) -> Self {
+34:         Self { source_code, path }
+35:     }
+36: }
+48: 
+49: #[derive(Debug, Default)]
+50: pub struct TypeChecker {
+51:     db: MemoryDb,
+52:     next_revision: u128,
+53: }
+54: 
+66:     /// * `Err(String)` - If there was an unexpected/internal error during type checking, or the
+67:     ///   script path names the stubs file.
+68:     pub fn run<'a>(
+69:         &'a mut self,
+70:         python_source: &SourceFile<'_>,
+71:         stubs_file: Option<&SourceFile<'_>>,
+82:     /// The prelude precedes the stubs' star import so later bindings shadow imports as at runtime.
+83:     /// Diagnostics use the snippet's original line numbers.
+84:     pub fn run_with<'a>(
+85:         &'a mut self,
+86:         python_source: &SourceFile<'_>,
+87:         context: &TypeCheckContext<'_>,
+exit=0
+
+$ git -C /Users/runyaga/dev/monty show 3f89dcbf82071896efb5e3ded507db4191e8d829:crates/monty-typeshed/vendor/typeshed/stdlib/builtins.pyi
+Search: ^class (staticmethod|classmethod)\b
+Matches: 0
+122:     @classmethod
+167:     @classmethod
+209:         @classmethod
+221:         @classmethod
+301:     @classmethod
+355:         @classmethod
+394:         @classmethod
+550:     @staticmethod
+553:     @staticmethod
+556:     @staticmethod
+686:         @classmethod
+689:         @classmethod
+692:     @staticmethod
+905:     @classmethod
+908:     @classmethod
+exit=0
+
+$ git -C /Users/runyaga/dev/monty show 46a2daa8a6273216bd3969d23576bfcfa998b460:Cargo.toml
+82: # stack overflow which don't rely on stack manipulation. (e.g. by limiting
+83: # parse recursion.)
+84: ruff_python_parser = { version = "0.0.21", features = ["stacker"] }
+85: ruff_python_stdlib = "0.0.21"
+86: ruff_python_ast = "0.0.21"
+87: ruff_python_codegen = "0.0.21"
+88: ruff_source_file = "0.0.21"
+89: ruff_text_size = "0.0.21"
+90: ruff_db = { version = "0.0.21", features = ["serde"] }
+91: ty_python_semantic = "0.0.21"
+92: ty_python_core = "0.0.21"
+93: ty_module_resolver = "0.0.21"
+94: # Match the Salsa version used by Ruff and ty.
+95: salsa = { version = "0.28.5", default-features = false, features = [
+96:     "compact_str",
+97:     "macros",
+98:     "salsa_unstable",
+99:     "inventory",
+100: ] }
+101: # Unicode general-category lookup, for CPython-compatible `str.isprintable`
+exit=0
+
+$ git -C /Users/runyaga/dev/monty show 46a2daa8a6273216bd3969d23576bfcfa998b460:crates/monty-type-checking/src/lib.rs
+1: #![doc = include_str!("../README.md")]
+2: 
+3: mod db;
+4: mod imports;
+5: mod type_check;
+6: 
+7: pub use crate::{
+8:     imports::{ImportedModule, SnippetImports, scan_imports},
+9:     type_check::{SourceFile, TypeCheckContext, TypeChecker, TypeCheckingDiagnostics},
+10: };
+exit=0
+
+$ git -C /Users/runyaga/dev/monty show 46a2daa8a6273216bd3969d23576bfcfa998b460:crates/monty-type-checking/src/db.rs
+2: 
+3: use monty_types::allocate_into_baseline;
+4: use ruff_db::{
+5:     Db as SourceDb,
+6:     diagnostic::Diagnostic,
+7:     files::{File, FileRootKind, Files},
+9:     vendored::VendoredFileSystem,
+10: };
+11: use ruff_python_ast::PythonVersion;
+12: use ty_module_resolver::{Db as ModuleResolverDb, FallibleStrategy, SearchPathSettings};
+13: use ty_python_core::{
+14:     Db as PythonCoreDb, ProgramFile,
+15:     platform::PythonPlatform,
+16:     program::{Program, ProgramSettings},
+17: };
+18: use ty_python_semantic::{
+19:     AnalysisSettings, Db, PythonVersionSource, PythonVersionWithSource, check_file_unwrap, default_lint_registry,
+20:     dependency::DependencyMetadata,
+21:     lint::{LintRegistry, RuleSelection},
+22: };
+23: 
+24: /// Very simple in-memory salsa/ty database.
+25: ///
+26: /// Mostly taken from
+27: /// https://github.com/astral-sh/ruff/blob/7bacca9b625c2a658470afd99a0bf0aa0b4f1dbb/crates/ty_python_semantic/src/db.rs#L51
+28: ///
+29: /// ## Lifetime invariant
+30: ///
+31: /// Each `MemoryDb` owns a unique Salsa storage. It must never be cloned or shared
+32: /// with another live handle because Salsa setters require
+33: /// exclusive access to the underlying `Arc<Zalsa>`. `MemoryDb` therefore deliberately
+34: /// does not implement `Clone`; the only `Db::dyn_clone` requirement is satisfied by a
+35: /// panicking implementation, since that hook is reached only by ty's autofix pipeline
+36: /// — a code path monty never drives.
+37: #[salsa::db]
+38: pub(crate) struct MemoryDb {
+39:     storage: salsa::Storage<Self>,
+40:     files: Files,
+41:     system: TestSystem,
+42:     vendored: VendoredFileSystem,
+46: }
+47: 
+48: impl fmt::Debug for MemoryDb {
+49:     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+50:         f.debug_struct("MemoryDb")
+51:             .field("files", &self.files)
+52:             .field("system", &self.system)
+53:             .field("vendored", &self.vendored)
+65: pub(crate) const SRC_ROOT: &str = "/";
+66: 
+67: impl Default for MemoryDb {
+68:     /// Create a fresh database wired up for type checking under `SRC_ROOT`.
+69:     ///
+70:     /// Registers `SRC_ROOT` as a Salsa-tracked project root and installs the
+71:     /// `Program` settings needed by `check_file_unwrap`. Returning a db without this
+72:     /// setup would unwrap-panic the first time `check_file_unwrap` is called, so this
+73:     /// constructor is the only sanctioned way to build a `MemoryDb`.
+74:     fn default() -> Self {
+75:         let src_root = SystemPathBuf::from(SRC_ROOT);
+76:         // Typeshed and the lint registry outlive every session; the database and its caches do not.
+79: 
+80:         let mut db = Self {
+81:             storage: salsa::Storage::new(None),
+82:             system: TestSystem::default(),
+83:             program_settings: ProgramSettings::empty(&vendored),
+84:             vendored,
+102:             python_platform: PythonPlatform::default(),
+103:             search_paths,
+104:             python_environment: Ok(None),
+105:         };
+106: 
+107:         db
+110: 
+111: /// Database access needed to intern the configured program once.
+112: #[salsa::db]
+113: trait ProgramDb: Db {
+114:     /// Return the settings shared by all files in this database.
+115:     fn program_settings(&self) -> &ProgramSettings;
+117: 
+118: /// Return the cached program configured for the database.
+119: #[salsa::tracked(returns(copy))]
+120: fn program(db: &dyn ProgramDb) -> Program<'_> {
+121:     Program::from_settings(db, db.program_settings())
+122: }
+123: 
+124: impl DbWithTestSystem for MemoryDb {
+125:     fn test_system(&self) -> &TestSystem {
+126:         &self.system
+127:     }
+132: }
+133: 
+134: #[salsa::db]
+135: impl SourceDb for MemoryDb {
+136:     fn vendored(&self) -> &VendoredFileSystem {
+137:         &self.vendored
+138:     }
+147: }
+148: 
+149: #[salsa::db]
+150: impl PythonCoreDb for MemoryDb {
+151:     fn should_check_file(&self, file: File) -> bool {
+152:         !file.path(self).is_vendored_path()
+153:     }
+154: }
+155: 
+156: #[salsa::db]
+157: impl Db for MemoryDb {
+158:     fn check_file(&self, file: File) -> Vec<Diagnostic> {
+159:         if self.should_check_file(file) {
+160:             check_file_unwrap(self, self.program_file(file))
+198: 
+199:     fn dyn_clone(&self) -> Box<dyn Db> {
+200:         // `MemoryDb` intentionally does not implement `Clone`: each instance owns a
+201:         // unique Salsa storage and the pool relies on there being a single live
+202:         // handle. `dyn_clone` is only invoked by ty's autofix pipeline, which monty
+203:         // never drives, so reaching this code indicates a new caller has appeared
+204:         // upstream and the pool/db ownership model needs to be revisited.
+205:         panic!(
+206:             "MemoryDb::dyn_clone called — monty never drives ty's autofix pipeline, \
+207:              so this hook should be unreachable. If a new ty code path now calls \
+208:              dyn_clone, MemoryDb's single-owner invariant must be re-evaluated before \
+209:              implementing it."
+210:         );
+211:     }
+212: }
+213: 
+214: #[salsa::db]
+215: impl ModuleResolverDb for MemoryDb {}
+216: 
+217: #[salsa::db]
+218: impl ProgramDb for MemoryDb {
+219:     fn program_settings(&self) -> &ProgramSettings {
+220:         &self.program_settings
+221:     }
+222: }
+223: 
+224: #[salsa::db]
+225: impl salsa::Database for MemoryDb {}
+exit=0
+
+$ git -C /Users/runyaga/dev/monty show 46a2daa8a6273216bd3969d23576bfcfa998b460:crates/monty-type-checking/src/type_check.rs
+2: 
+3: use monty_types::{ModuleStub, TypeCheckingConfig, TypeCheckingFormat};
+4: use ruff_db::{
+5:     Db as _,
+6:     diagnostic::{
+7:         Annotation, Diagnostic, DiagnosticId, DisplayDiagnosticConfig, UnifiedFile,
+15:     system::{DbWithWritableSystem as _, SystemPath, SystemPathBuf},
+16: };
+17: use ruff_python_stdlib::identifiers::is_identifier;
+18: use ruff_text_size::{TextRange, TextSize};
+19: use salsa::Setter as _;
+20: use ty_python_semantic::{Db as _, check_file_unwrap};
+21: 
+22: use crate::db::{MemoryDb, SRC_ROOT};
+23: 
+24: /// Snippet checked by [`TypeChecker::warm_up`].
+25: const WARM_UP_SOURCE: &str = include_str!("warm_up.py");
+39:     /// Create a new source file.
+40:     #[must_use]
+41:     pub fn new(source_code: &'a str, path: &'a str) -> Self {
+42:         Self { source_code, path }
+43:     }
+44: }
+56: 
+57: #[derive(Debug, Default)]
+58: pub struct TypeChecker {
+59:     db: MemoryDb,
+60:     next_revision: u128,
+61: }
+62: 
+74:     /// * `Err(String)` - If there was an unexpected/internal error during type checking, or the
+75:     ///   script path names the stubs file.
+76:     pub fn run<'a>(
+77:         &'a mut self,
+78:         python_source: &SourceFile<'_>,
+79:         stubs_file: Option<&SourceFile<'_>>,
+92:     /// The snippet is written under a path no import can name, so it stays invisible to checked code.
+93:     /// `Err` means the snippet no longer type-checks clean against the stubs; the checker is still usable.
+94:     pub fn warm_up(&mut self) -> Result<(), String> {
+95:         let source = SourceFile::new(WARM_UP_SOURCE, WARM_UP_PATH);
+96:         match self.run(&source, None, TypeCheckingConfig::default())? {
+97:             None => Ok(()),
+103:     /// The prelude precedes the stubs' star import so later bindings shadow imports as at runtime.
+104:     /// Diagnostics use the snippet's original line numbers.
+105:     pub fn run_with<'a>(
+106:         &'a mut self,
+107:         python_source: &SourceFile<'_>,
+108:         context: &TypeCheckContext<'_>,
+exit=0
+
+$ git -C /Users/runyaga/dev/monty show 46a2daa8a6273216bd3969d23576bfcfa998b460:crates/monty-typeshed/vendor/typeshed/stdlib/builtins.pyi
+Search: ^class (staticmethod|classmethod)\b
+Matches: 0
+124:     @classmethod
+169:     @classmethod
+211:         @classmethod
+223:         @classmethod
+303:     @classmethod
+357:         @classmethod
+396:         @classmethod
+552:     @staticmethod
+555:     @staticmethod
+558:     @staticmethod
+688:         @classmethod
+691:         @classmethod
+694:     @staticmethod
+907:     @classmethod
+910:     @classmethod
+exit=0

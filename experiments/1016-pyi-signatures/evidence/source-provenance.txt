@@ -6,8 +6,8 @@ The legacy 1.5.0 comparison retains its type_check.rs digest.
 
 1.7.0 selected crate: native/check_only
 cat native/check_only/src/main.rs native/check_only/src/signature_db.rs native/check_only/src/signatures.rs native/check_only/Cargo.toml native/check_only/Cargo.lock | shasum -a 256
-ab80981f92770ef5f4bd0498734b615e3e547a949bdb0f9ef4e1bda06174af74
+7b342aef13e5adb9be96a0f97bf91b2425ae87b413f2f5416eaebac5c29bb0ab
 
 1.6.0 selected crate: native/check_only/comparison16
 cat native/check_only/src/main.rs native/check_only/src/signature_db.rs native/check_only/src/signatures.rs native/check_only/comparison16/Cargo.toml native/check_only/comparison16/Cargo.lock | shasum -a 256
-d59ff57be9e241dd6c59447990696ff7f43c6c6509bcf9474cefa89a23db264e
+8e3ba247a3e16006f3a25a55124497098a5296c4df2efa24fcf79b0865bc55c6

@@ -1,0 +1,89 @@
+{
+  "capability_profile": "experimental-syntax-and-ty-display",
+  "checker_revision": "46a2daa8a6273216bd3969d23576bfcfa998b460",
+  "checker_source_hash": "7b342aef13e5adb9be96a0f97bf91b2425ae87b413f2f5416eaebac5c29bb0ab",
+  "checker_version": "1.7.0",
+  "diagnostics": [],
+  "functions": [
+    {
+      "async": false,
+      "decorators": [],
+      "parameters": [
+        {
+          "annotation": null,
+          "default": null,
+          "kind": "positional_or_keyword",
+          "name": "self",
+          "resolved_annotation": null,
+          "resolved_binding_type": {
+            "display": "Self@fetch",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        }
+      ],
+      "qualified_name": "Client.fetch",
+      "resolved_callable": {
+        "display": "def fetch(self) -> int",
+        "representation": "ty-display-not-stable-type-schema"
+      },
+      "return": {
+        "annotation": "int",
+        "resolved_type": {
+          "display": "int",
+          "representation": "ty-display-not-stable-type-schema"
+        }
+      },
+      "span": [
+        59,
+        86
+      ]
+    }
+  ],
+  "limitations": [
+    "Resolved types are display strings, not a structural type algebra.",
+    "Defaults are source expressions, never evaluated.",
+    "Overloads are separate source declarations, not a resolved overload set.",
+    "Exports, re-exports, inherited members and bridge compatibility are not computed."
+  ],
+  "path": "experiments/1016-pyi-signatures/fixtures/class_assignments.pyi",
+  "schema": 1,
+  "source_sha256": "51c88d21d335ae192952eeffb86178542097d759641758524495eb9e9b06358b",
+  "status": "partial",
+  "unsupported": [
+    {
+      "reason": "class assignments are not exported",
+      "span": [
+        18,
+        31
+      ]
+    },
+    {
+      "reason": "class assignments are not exported",
+      "span": [
+        36,
+        54
+      ]
+    },
+    {
+      "reason": "class assignments are not exported",
+      "span": [
+        91,
+        104
+      ]
+    },
+    {
+      "reason": "class aliases are not exported",
+      "span": [
+        109,
+        126
+      ]
+    },
+    {
+      "reason": "class assignments are not exported",
+      "span": [
+        153,
+        162
+      ]
+    }
+  ]
+}

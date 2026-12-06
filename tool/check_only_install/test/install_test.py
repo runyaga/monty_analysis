@@ -36,8 +36,8 @@ class InstallerTests(unittest.TestCase):
             root = Path(tmp)
             marker = root / 'executed'
             worker = root / 'worker'
-            response = {'schema': 1, 'checker_version': '1.7.0',
-                        'checker_revision': '46a2daa8a6273216bd3969d23576bfcfa998b460',
+            response = {'schema': 1, 'checker_version': EXPECTED_VERSION,
+                        'checker_revision': REVISION,
                         'status': 'internal-error', 'error': 'early exit'}
             body = json.dumps(response)
             worker.write_text('#!/bin/sh\ntouch ' + shlex.quote(str(marker)) + '\nprintf "%s\\n" ' + shlex.quote(body) + '\nexit 2\n')
@@ -78,6 +78,18 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(hanging.returncode, 2, hanging.stderr)
             self.assertIn('worker timed out', hanging.stderr)
             self.assertEqual(json.loads(hanging.stdout), response)
+            invalid_bodies = ('', 'not json', '{"schema":1}',
+                              json.dumps({**response, 'checker_version': '0.0.0'}),
+                              json.dumps({**response, 'checker_revision': '0' * 40}))
+            for output in invalid_bodies:
+                with self.subTest(timeout_output=output):
+                    worker.write_text('#!/bin/sh\nprintf "%s" ' + shlex.quote(output) + '\nprintf "worker diagnostic\\n" >&2\nsleep 5\n')
+                    asset['sha256'] = hashlib.sha256(worker.read_bytes()).hexdigest()
+                    rejected = run(asset, timeout_ms='200')
+                    self.assertEqual(rejected.returncode, 2)
+                    self.assertEqual(rejected.stdout, '')
+                    self.assertIn('worker diagnostic', rejected.stderr)
+                    self.assertLess(rejected.stderr.index('worker diagnostic'), rejected.stderr.index('check_only_install:'))
             worker.write_text("#!/bin/sh\nprintf '%s\\n' '{\"schema\":1}'\n")
             asset['sha256'] = hashlib.sha256(worker.read_bytes()).hexdigest()
             missing = run(asset)
@@ -92,7 +104,7 @@ class InstallerTests(unittest.TestCase):
                     self.assertEqual(failed.returncode, 2)
                     self.assertIn('worker diagnostic', failed.stderr)
                     self.assertLess(failed.stderr.index('worker diagnostic'), failed.stderr.index('check_only_install:'))
-            print('PASS pre-launch fields and hash, early-exit stdout, blocked stdin timeout, missing response pins')
+            print(f'PASS {EXPECTED_VERSION} pre-launch fields and hash, early-exit stdout, blocked stdin timeout, missing response pins, invalid timeout stdout')
 
     def test_install_and_refusals(self):
         with tempfile.TemporaryDirectory(prefix='1016-install-') as tmp:

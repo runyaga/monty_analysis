@@ -1,0 +1,22 @@
+$ cd /tmp/1016-final-consumer-txx8caux
+$ dart --suppress-analytics pub get --offline
+Resolving dependencies...
+Downloading packages...
+Got dependencies!
+
+exit=0
+$ dart --suppress-analytics run test/hook_graph.dart
+collection: no hooks or native build dependencies
+crypto: no hooks or native build dependencies
+path: no hooks or native build dependencies
+source_span: no hooks or native build dependencies
+string_scanner: no hooks or native build dependencies
+term_glyph: no hooks or native build dependencies
+yaml: no hooks or native build dependencies
+check_only_install: no hooks or native build dependencies
+
+exit=0
+$ dart --suppress-analytics compile exe bin/check_only_install.dart -o /tmp/1016-clean-installer
+Generated: /tmp/1016-clean-installer
+
+exit=0

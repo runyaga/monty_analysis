@@ -133,6 +133,16 @@ fn declarations(
             Stmt::AnnAssign(field) => {
                 unsupported_part(field, "annotated fields are not exported", unsupported);
             }
+            Stmt::Assign(assignment) if !prefix.is_empty() => {
+                unsupported_part(
+                    assignment,
+                    "class assignments are not exported",
+                    unsupported,
+                );
+            }
+            Stmt::TypeAlias(alias) if !prefix.is_empty() => {
+                unsupported_part(alias, "class aliases are not exported", unsupported);
+            }
             Stmt::Import(_)
             | Stmt::ImportFrom(_)
             | Stmt::TypeAlias(_)

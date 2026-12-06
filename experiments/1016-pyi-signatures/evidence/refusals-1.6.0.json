@@ -1,7 +1,7 @@
 {
   "capability_profile": "experimental-syntax-and-ty-display",
   "checker_revision": "3f89dcbf82071896efb5e3ded507db4191e8d829",
-  "checker_source_hash": "d59ff57be9e241dd6c59447990696ff7f43c6c6509bcf9474cefa89a23db264e",
+  "checker_source_hash": "8e3ba247a3e16006f3a25a55124497098a5296c4df2efa24fcf79b0865bc55c6",
   "checker_version": "1.6.0",
   "diagnostics": [
     {

@@ -1,0 +1,31 @@
+$ cd /Users/runyaga/dev/dm2-wt/ma-p8b
+$ python3 experiments/1016-pyi-signatures/test_signatures.py native/check_only/target/release/monty-check-only 1.7.0
+F........
+======================================================================
+FAIL: test_class_assignments (__main__.SignatureTests.test_class_assignments)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/runyaga/dev/dm2-wt/ma-p8b/experiments/1016-pyi-signatures/test_signatures.py", line 51, in test_class_assignments
+    self.assertEqual(spans, ['KIND = "http"', '__slots__ = ("x",)',
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                             'alias = fetch', 'type Result = int', 'VALUE = 1'])
+                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [] != ['KIND = "http"', '__slots__ = ("x",)', 'a[43 chars]= 1']
+
+Second list contains 5 additional elements.
+First extra element 0:
+'KIND = "http"'
+
+- []
++ ['KIND = "http"',
++  '__slots__ = ("x",)',
++  'alias = fetch',
++  'type Result = int',
++  'VALUE = 1']
+
+----------------------------------------------------------------------
+Ran 9 tests in 0.149s
+
+FAILED (failures=1)
+
+exit=1

@@ -1759,3 +1759,18 @@ The focused regression suite passes all 12 tests after the final literal-type as
 The generated observer passes Dart analysis with fatal infos.
 The optional native checker asset is absent, so one Dart test skips.
 No files are staged or committed.
+
+## 2026-12-06: 1016 final carbon review fixes
+
+The final fix round addresses F1 through F6 from `/Users/runyaga/dev/dm2-wt/out/agy-1016-p8b3/summary.md`.
+The driver accepts the rebuilt source hash. UNC manifests resolve relative paths.
+Class assignments and aliases emit unsupported spans. Timeout stdout requires valid schema and Monty pins.
+Regression tests fail before the fixes. The staged native Dart test passes without skips after the fixes.
+Nine signature tests pass per version. Two installer tests pass per version through source and clean-copy AOT launchers.
+Both installer tests select their requested Monty version, including fake-worker lifecycle checks.
+FINDINGS.md cites current transcripts. Its reproduction block includes both AOT version invocations.
+Scoped Dart analysis passes. The full Dart suite records 38 passes and seven denied-loopback failures, with no skips.
+Whole-tree analysis reports 56 unresolved-plugin issues. The publish dry run exits 69 because pub.dev is unreachable.
+`experiments/1016-pyi-signatures/LOG.md` records details and links the red and green evidence.
+The primary asset targets Monty 1.7.0. Production selection must respect the 0.160 runtime's Monty 1.6.0 pin.
+No generated binary enters git. All edits remain uncommitted.

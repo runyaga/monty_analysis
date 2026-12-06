@@ -1,0 +1,9 @@
+$ cd /Users/runyaga/dev/dm2-wt/ma-p8b
+$ python3 tool/check_only_install/test/hook_graph_test.py
+.
+----------------------------------------------------------------------
+Ran 1 test in 3.819s
+
+OK
+
+exit=0

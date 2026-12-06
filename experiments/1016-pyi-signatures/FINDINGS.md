@@ -9,7 +9,7 @@ The complete option B gate remains open. Resolved types need a supported structu
 | Result | Monty version | Revision |
 | --- | --- | --- |
 | Primary extractor and installer tests | 1.7.0 | `46a2daa8a6273216bd3969d23576bfcfa998b460` |
-| Differential extractor tests | 1.6.0 | `3f89dcbf82071896efb5e3ded507db4191e8d829` |
+| Differential extractor and installer tests | 1.6.0 | `3f89dcbf82071896efb5e3ded507db4191e8d829` |
 
 The 0.160 runtime pin stays on 1.6.0. This prototype needs no runtime pin change.
 The 1.6.0 build uses `native/check_only/comparison16/Cargo.toml` and its own lockfile.
@@ -106,7 +106,7 @@ Sources: `Cargo.toml@46a2daa8a6273216bd3969d23576bfcfa998b460` and `Cargo.toml@3
 Monty's trimmed builtins stub contains decorator uses but no `staticmethod` or `classmethod` class definitions.
 The observed unresolved-reference diagnostics agree with that source.
 Sources: `crates/monty-typeshed/vendor/typeshed/stdlib/builtins.pyi@46a2daa8a6273216bd3969d23576bfcfa998b460` and `crates/monty-typeshed/vendor/typeshed/stdlib/builtins.pyi@3f89dcbf82071896efb5e3ded507db4191e8d829`.
-[evidence/upstream.txt](evidence/upstream.txt) records numbered `git show` excerpts and the missing-definition searches.
+[evidence/final-upstream.txt](evidence/final-upstream.txt) records numbered `git show` excerpts and the missing-definition searches.
 The upstream repository receives no edits.
 
 The JSON structures signatures, but resolved types remain explicitly tagged ty display strings.
@@ -115,10 +115,12 @@ Defaults retain source expressions. The prototype supplies no portable literal-v
 Overload records retain source order. The prototype supplies no structural overload-set identity or receiver-mode contract.
 The command exports direct function and class-method syntax, not module export closure, inherited members, or a module graph.
 Function and class type parameters, class bases, class keywords, class decorators, and annotated fields emit unsupported spans.
+Class assignments and class aliases also emit unsupported spans, including nested class members.
 Their presence forces partial status. Function decorators retain their source expressions in function records.
 The unsupported-parts fixture checks exact byte spans and retained methods on both versions.
 Properties, re-exports, exposure metadata, and Habit-specific forms have no acceptance evidence here.
-PEP 695 aliases participate in function annotation resolution. The command emits no separate alias records.
+Module aliases participate in function annotation resolution. The command emits no separate alias records.
+Module assignments and PEP 695 aliases remain resolution inputs. PEP 613 annotated assignments emit unsupported spans.
 Diagnostic IDs come directly from the pinned ty version. Schema 1 does not normalize those IDs.
 For the missing import in `refusals.pyi`, 1.6.0 emits `unresolved-import` and 1.7.0 emits `import-not-found`.
 See [1.6.0 refusals](evidence/refusals-1.6.0.json) and [1.7.0 refusals](evidence/refusals-1.7.0.json).
@@ -134,7 +136,8 @@ The package depends on `crypto`, `path`, and `yaml`.
 `yaml` reads dependency pubspecs with the package gate's parser.
 The graph check rejects pubspec `hooks`, root `hook/` directories, and `native_assets*` or `native_toolchain*` package names.
 Directory checks follow symlinks. The scan covers every resolved package in `package_config.json`.
-[evidence/review-green-dart.txt](evidence/review-green-dart.txt) records the complete resolved graph and path checks.
+[evidence/final-clean-consumer.txt](evidence/final-clean-consumer.txt) records the complete resolved graph of eight packages.
+[evidence/final-paths.txt](evidence/final-paths.txt) records path checks, including relative paths against UNC manifests.
 A clean package copy resolves offline, passes that scan, and compiles to an executable.
 The compiled launcher provisions a local prebuilt and runs its signature and stdin diagnostic commands.
 The installer requires neither Rust nor Python. The producer build uses Rust.
@@ -147,13 +150,14 @@ The cache key contains the platform and full digest. Every launch verifies the c
 Tests cover installation, executable permissions, reuse after source removal, corruption, wrong hashes, missing hashes, and missing platforms.
 Tests also cover response pin checks, stdin forwarding, and worker exit codes 0 and 1.
 The source and clean-copy AOT launchers provision and launch the 1.6.0 and 1.7.0 binaries.
-[evidence/review-green-installer-1.6.0.txt](evidence/review-green-installer-1.6.0.txt) records source launcher acceptance for 1.6.0.
-[evidence/review-green-aot-1.6.0.txt](evidence/review-green-aot-1.6.0.txt) records AOT launcher acceptance for 1.6.0.
+[evidence/final-installer-1.6.0.txt](evidence/final-installer-1.6.0.txt) records source launcher acceptance for 1.6.0.
+[evidence/final-aot-1.6.0.txt](evidence/final-aot-1.6.0.txt) records AOT launcher acceptance for 1.6.0.
 The stderr tests cover empty stdout, malformed JSON, and missing response pins.
 Worker stderr precedes JSON decoding and response validation, including timeout failures.
 The worker and output streams share a 30-second timeout, including blocked input and inherited output pipes.
 `CHECK_ONLY_WORKER_TIMEOUT_MS` accepts a positive override in milliseconds.
-An early input closure retains worker stdout. A timeout kills the worker and retains captured output.
+An early input closure retains worker stdout. A timeout kills the worker and retains captured stderr.
+Captured stdout requires valid schema and Monty pins, including on timeout. Invalid timeout responses produce no stdout.
 Installer failures return 2.
 
 The downloader accepts HTTPS and refuses redirects. Loopback HTTP supports development tests.
@@ -170,12 +174,12 @@ Twenty samples per binary include reading the fixture, database setup, resolutio
 
 | Monty | Binary bytes | Gzip bytes | Median extraction | Min–max |
 | --- | ---: | ---: | ---: | ---: |
-| 1.7.0 | 22,148,640 | 8,057,940 | 16.96 ms | 14.74–19.58 ms |
-| 1.6.0 | 19,781,344 | 7,251,468 | 18.64 ms | 16.25–21.51 ms |
+| 1.7.0 | 22,165,152 | 8,058,957 | 12.44 ms | 11.99–12.97 ms |
+| 1.6.0 | 19,781,344 | 7,251,124 | 13.34 ms | 12.75–13.85 ms |
 
 The standalone AOT installer occupies 6,618,496 bytes.
-Its first local install into an empty cache takes 424.09 ms in one sample.
-Its cached launch median is 148.89 ms across 20 samples, including hashing and the worker invocation.
+Its first local install into an empty cache takes 384.23 ms in one sample.
+Its cached launch median is 119.29 ms across 20 samples, including hashing and the worker invocation.
 These are local host measurements, not cold-machine or network-download measurements.
 [evidence/metrics.json](evidence/metrics.json) contains hashes, raw samples, and measurement methods.
 Both binaries link system `libiconv` and `libSystem`. The 1.6.0 binary also links `CoreFoundation`. Neither linkage transcript lists a Python runtime library.
@@ -183,19 +187,26 @@ Both binaries link system `libiconv` and `libSystem`. The 1.6.0 binary also link
 
 ## Checks and reproduction
 
-Eight Python signature tests pass per version. Two installer tests pass per version through each launcher.
-[evidence/installer-test.txt](evidence/installer-test.txt) records the Dart source run.
-[evidence/installer-aot-test.txt](evidence/installer-aot-test.txt) records the clean-copy AOT run.
-[evidence/clean-consumer.txt](evidence/clean-consumer.txt) records offline resolution, hook scanning, and AOT compilation.
-The existing Dart native checker test fails against the refreshed 1.7.0 asset.
-`lib/src/literal_check/driver.dart:9` pins the old source hash and rejects the new response hash.
-The allowed paths exclude that driver. Its hash contract needs a follow-up change before native driver use.
-[evidence/review-native-dart-test.txt](evidence/review-native-dart-test.txt) records the failure.
+Nine Python signature tests pass per version:
+[1.6.0](evidence/final-signatures-1.6.0.txt) and [1.7.0](evidence/final-signatures-1.7.0.txt).
+Two installer tests pass per version through each launcher.
+Both tests select the requested version and revision, including fake-worker lifecycle tests.
+Source launcher transcripts: [1.6.0](evidence/final-installer-1.6.0.txt) and [1.7.0](evidence/final-installer-1.7.0.txt).
+Clean-copy AOT transcripts: [1.6.0](evidence/final-aot-1.6.0.txt) and [1.7.0](evidence/final-aot-1.7.0.txt).
+Each transcript includes its command, output, and exit code.
+[evidence/final-clean-consumer.txt](evidence/final-clean-consumer.txt) records offline resolution, hook scanning, and AOT compilation.
+[evidence/final-hook-fixtures.txt](evidence/final-hook-fixtures.txt) records rejection checks for hooks and native build packages.
+The native Dart checker test passes against the staged 1.7.0 asset without skips.
+The driver source hash matches the rebuilt worker's embedded source digest.
+[evidence/final-native-dart.txt](evidence/final-native-dart.txt) records the passing test.
 Scoped Dart analysis reports `No issues found!` for `lib bin test tool/check_only_install tool/check_packages.dart`.
-Whole-tree analysis reports 56 issues from unresolved plugin package imports. The plugin package lacks resolved dependencies here.
-The full Dart suite reports 38 passes and seven failures from denied loopback socket binding.
+[evidence/final-analysis.txt](evidence/final-analysis.txt) records the command and result.
+Whole-tree analysis reports 56 issues from unresolved plugin package imports.
+[evidence/final-whole-analysis.txt](evidence/final-whole-analysis.txt) records those issues.
+The full Dart suite reports 38 passes and seven failures from denied loopback socket binding, with no skips.
+[evidence/final-dart-suite.txt](evidence/final-dart-suite.txt) records the current suite result.
 The publish dry run lists no `experiments/` files, then exits 69 because pub.dev is unreachable.
-[evidence/publish-dry-run.txt](evidence/publish-dry-run.txt) records the archive listing and network failure.
+[evidence/final-publish-dry-run.txt](evidence/final-publish-dry-run.txt) records the archive listing and network failure.
 The package gate rejects `experiments/` paths in archives.
 No plugin source changes belong to this prototype.
 
@@ -223,9 +234,12 @@ cp -R tool/check_only_install/bin tool/check_only_install/test "$clean_installer
   dart --suppress-analytics run test/hook_graph.dart && \
   dart --suppress-analytics compile exe bin/check_only_install.dart -o /tmp/1016-clean-installer)
 INSTALLER_EXE=/tmp/1016-clean-installer python3 tool/check_only_install/test/install_test.py \
-  native/check_only/target/release/monty-check-only
+  native/check_only/target/release/monty-check-only 1.7.0
+INSTALLER_EXE=/tmp/1016-clean-installer python3 tool/check_only_install/test/install_test.py \
+  native/check_only/comparison16/target/release/monty-check-only 1.6.0
 dart --suppress-analytics analyze lib bin test tool/check_only_install tool/check_packages.dart
 dart --suppress-analytics test test/native_checker_test.dart
+dart --suppress-analytics test
 file native/check_only/target/release/monty-check-only native/check_only/comparison16/target/release/monty-check-only
 otool -L native/check_only/target/release/monty-check-only
 otool -L native/check_only/comparison16/target/release/monty-check-only

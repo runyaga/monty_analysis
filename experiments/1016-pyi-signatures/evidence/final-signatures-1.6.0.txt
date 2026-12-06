@@ -1,0 +1,9 @@
+$ cd /Users/runyaga/dev/dm2-wt/ma-p8b
+$ python3 experiments/1016-pyi-signatures/test_signatures.py native/check_only/comparison16/target/release/monty-check-only 1.6.0
+.........
+----------------------------------------------------------------------
+Ran 9 tests in 0.345s
+
+OK
+
+exit=0

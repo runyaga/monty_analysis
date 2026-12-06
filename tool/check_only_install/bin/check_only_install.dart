@@ -30,6 +30,7 @@ Uri assetUri(Uri manifest, Map<String, dynamic> asset) {
   if (path is! String) throw StateError('asset lacks url or path');
   final windows =
       p.windows.isAbsolute(path) ||
+      manifest.host.isNotEmpty ||
       RegExp(r'^/[A-Za-z]:/').hasMatch(manifest.path);
   final context = windows ? p.windows : p.posix;
   final base = context.dirname(manifest.toFilePath(windows: windows));
@@ -173,10 +174,6 @@ Future<void> main(List<String> args) async {
     final body = output.toString();
     final errorBody = errors.toString();
     stderr.write(errorBody);
-    if (timedOut) {
-      stdout.write(body);
-      throw TimeoutException('worker timed out after $timeoutMs ms');
-    }
     final response = jsonDecode(body) as Map<String, dynamic>;
     if (response['schema'] != 1 ||
         response['checker_version'] != version ||
@@ -184,6 +181,9 @@ Future<void> main(List<String> args) async {
       throw StateError('worker schema or Monty pin mismatch');
     }
     stdout.write(body);
+    if (timedOut) {
+      throw TimeoutException('worker timed out after $timeoutMs ms');
+    }
     exitCode = code;
   } catch (error) {
     stderr.writeln('check_only_install: $error');

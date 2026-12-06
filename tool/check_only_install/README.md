@@ -38,7 +38,8 @@ It preserves the worker's exit code. Installer failures use exit code 2.
 The installer forwards stdin when the worker receives no arguments.
 Worker execution and output collection have a 30-second timeout.
 `CHECK_ONLY_WORKER_TIMEOUT_MS` sets a positive timeout in milliseconds.
-Timeouts kill the worker, retain captured output, and return 2.
+Timeouts kill the worker, retain captured stderr, and return 2.
+Captured stdout reaches the caller only after schema and Monty pin validation, including on timeout.
 An early input pipe closure preserves the worker response and exit code.
 
 An AOT launcher also works:

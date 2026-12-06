@@ -22,6 +22,13 @@ void main() {
   if (relative.toString() != 'file:///C:/assets/bin/monty.exe') {
     throw StateError('Windows relative path: $relative');
   }
+  final uncManifest = Uri.parse('file://server/share/assets/manifest.json');
+  for (final path in [r'bin\monty.exe', 'bin/monty.exe']) {
+    final actual = installer.assetUri(uncManifest, {'path': path});
+    if (actual.toString() != 'file://server/share/assets/bin/monty.exe') {
+      throw StateError('UNC relative path: $actual');
+    }
+  }
   final url = installer.assetUri(manifest, {
     'url': 'https://example.com/worker',
   });
