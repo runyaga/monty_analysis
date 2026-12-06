@@ -1,6 +1,7 @@
 """Frozen hostgen lowering. CPython parses contracts and never executes them."""
 import ast
 import json
+import keyword
 import pathlib
 import re
 import shutil
@@ -25,6 +26,9 @@ def quote(value):
 
 
 KEYWORDS = set('abstract as assert async await base break case catch class const continue covariant default deferred do dynamic else enum export extends extension external factory false final finally for Function get hide if implements import in interface is late library mixin new null of on operator part required rethrow return sealed set show static super switch sync this throw true try type typedef var void when while with yield'.split())
+
+# Match the runtime's python_rules.dart sandbox module names.
+SANDBOX_MODULE_NAMES = set('asyncio base64 binascii bisect collections copy csv dataclasses datetime decimal functools gc hashlib itertools json math os pathlib posixpath random re sys time tomllib typing unicodedata'.split())
 
 
 def runtime_annotation(node):
@@ -61,8 +65,16 @@ class Lowering:
             self.tree = ast.parse(self.source, filename=job['source_path'])
         except SyntaxError as error:
             raise ValueError(f'{job["source_path"]}:{(error.lineno or 1) + job.get("source_line", 0)}:{(error.offset or 1) + self.indents[(error.lineno or 1)-1]}: MONTY_SYNTAX {error.msg}') from error
+        if not job['name'].isidentifier() or keyword.iskeyword(job['name']):
+            self.config_error('name', f'invalid module name: {job["name"]}. Use a Python identifier that is not a Python keyword')
+        if job['name'] in SANDBOX_MODULE_NAMES:
+            self.config_error('name', f'invalid module name: {job["name"]}. Choose a name not provided by the sandbox')
         if not re.fullmatch(r'[a-zA-Z][a-zA-Z0-9_]*', job['name']) or camel(job['name']) in KEYWORDS:
             self.config_error('name', 'invalid module name: ' + job['name'] + '; use an ASCII identifier whose camelCase form is not a Dart keyword')
+        for node in ast.walk(self.tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if not node.name.isidentifier() or keyword.iskeyword(node.name):
+                    self.error(node, f'invalid function name: {node.name}. Use a Python identifier that is not a Python keyword')
         self.members = {}
         self.union_types = {}
         self.imports = {}

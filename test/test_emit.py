@@ -225,8 +225,28 @@ async def fetch(value: Value) -> bytes:
 
     def test_module_names_fail_before_emission(self):
         for name in ('math-tools', 'switch', '123', 'bad.name'):
-            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'invalid module name.*use an ASCII identifier'):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'invalid module name.*[Uu]se an? (ASCII|Python) identifier'):
                 emit.Lowering(dict(name=name, library='sample.dart', source_path='sample.pyi', source='', inline=False, form='functions'))
+
+    def test_python_keyword_module_name_fails(self):
+        with self.assertRaisesRegex(ValueError, 'pubspec.yaml:8:5: MONTY_UNSUPPORTED_SOURCE invalid module name: def.*not a Python keyword'):
+            emit.Lowering(dict(name='def', library='sample.dart', source_path='sample.pyi',
+                               source='', inline=False, form='functions',
+                               option_locations={'name': dict(path='pubspec.yaml', line=8, column=5)}))
+
+    def test_python_keyword_function_name_fails(self):
+        # Python normalizes fullwidth identifiers before storing AST names.
+        for declaration in ('def', 'async def'):
+            with self.subTest(declaration=declaration), self.assertRaisesRegex(
+                    ValueError, 'sample.pyi:1:1: MONTY_UNSUPPORTED_SOURCE invalid function name: def.*not a Python keyword'):
+                generate(f'{declaration} ｄｅｆ() -> int: ...')
+
+    def test_sandbox_module_name_fails(self):
+        for name in emit.SANDBOX_MODULE_NAMES:
+            with self.subTest(name=name), self.assertRaisesRegex(
+                    ValueError, 'invalid module name.*Choose a name not provided by the sandbox'):
+                emit.Lowering(dict(name=name, library='sample.dart', source_path='sample.pyi',
+                                   source='', inline=False, form='functions'))
 
     def test_mixed_library_jobs_fail_without_outputs(self):
         jobs = [dict(name=name, library='sample.dart', source_path='sample.pyi', source=source,

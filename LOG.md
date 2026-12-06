@@ -428,3 +428,27 @@ The root Dart suite skips its native checker test because the generated native a
 Group 2 needs registration-entry conflict resolution and Any annotations in its object fixtures during rebase.
 The module fixture exposes its immutable map through functions.
 This task creates no commit and edits no dart_monty2 files.
+
+## A1 group 1 Python name validation (2026-12-05)
+
+The emitter rejects Python keyword module names and sandbox module names before emission.
+Function validation rejects Python keywords after AST identifier normalization, including synchronous and asynchronous declarations.
+Errors identify the invalid name and explain how to choose a valid name.
+The existing Dart name checks remain in place.
+Regression tests cover module option locations, normalized keyword function names and sandbox module names.
+
+README.md contains no sentence with "inherited".
+Line 108 contains the Python unittest command, so README.md remains unchanged.
+
+Commands and output tails:
+
+- `python3 -m unittest discover -s test -p 'test*.py'`: exit 0.
+  Tail: `Ran 25 tests in 3.194s`, `OK`.
+- `dart --suppress-analytics analyze --fatal-infos`: exit 0.
+  Tail: `Analyzing monty_analysis-a1...`, `No issues found!`.
+- `dart --suppress-analytics test`: exit 0.
+  Tail: `00:16 +12 ~1: All tests passed!`.
+  The native checker test skips because its native asset is absent.
+- `git diff --check`: exit 0, no output.
+
+This task creates no commit and edits no dart_monty2 files.
