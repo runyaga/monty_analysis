@@ -11,14 +11,44 @@ final class _$ModuleGreetArgs {
   final int count;
   final bool loud;
 }
+final _$ModuleGreetSignature = HostSignature.parameter(const HostParameter<String>.positionalOnly('first_name', HostTypes.string)).and(const HostParameter<int>.positionalOrKeyword('count', HostTypes.intValue)).and(const HostParameter<bool>.keywordOnly('loud', HostTypes.boolean)).returns(HostTypes.string);
 final _$ModuleGreetShape = HostCallableShape(
-  parameters: [
-    const HostParameter<String>.positionalOnly('first_name', HostTypes.string),
-    const HostParameter<int>.positionalOrKeyword('count', HostTypes.intValue),
-    const HostParameter<bool>.keywordOnly('loud', HostTypes.boolean),
-  ],
-  result: HostTypes.string,
+  parameters: _$ModuleGreetSignature.shape.parameters,
+  result: _$ModuleGreetSignature.shape.result,
   isAsync: false,
+);
+final class _$ModuleScalarArgs {
+  const _$ModuleScalarArgs(this.flag, this.amount, this.payload, this.empty, this.tagged);
+  final bool flag;
+  final double amount;
+  final Uint8List payload;
+  final () empty;
+  final MontyValue tagged;
+}
+final _$ModuleScalarSignature = HostSignature.parameter(const HostParameter<bool>.positionalOrKeyword('flag', HostTypes.boolean)).and(const HostParameter<double>.positionalOrKeyword('amount', HostTypes.floatValue)).and(const HostParameter<Uint8List>.positionalOrKeyword('payload', HostTypes.bytes)).and(const HostParameter<()>.positionalOrKeyword('empty', HostTypes.none)).and(const HostParameter<MontyValue>.positionalOrKeyword('tagged', HostTypes.any)).returns(HostTypes.none);
+final _$ModuleScalarShape = HostCallableShape(
+  parameters: _$ModuleScalarSignature.shape.parameters,
+  result: _$ModuleScalarSignature.shape.result,
+  isAsync: false,
+);
+final class _$ModuleIdentityArgs {
+  const _$ModuleIdentityArgs(this.value);
+  final int value;
+}
+final _$ModuleIdentitySignature = HostSignature.parameter(const HostParameter<int>.positionalOrKeyword('value', HostTypes.intValue)).returns(HostTypes.intValue);
+final _$ModuleIdentityShape = HostCallableShape(
+  parameters: _$ModuleIdentitySignature.shape.parameters,
+  result: _$ModuleIdentitySignature.shape.result,
+  isAsync: false,
+);
+final class _$ModuleLaterArgs {
+  const _$ModuleLaterArgs();
+}
+final _$ModuleLaterSignature = HostSignature.empty().returns(HostTypes.bytes);
+final _$ModuleLaterShape = HostCallableShape(
+  parameters: _$ModuleLaterSignature.shape.parameters,
+  result: _$ModuleLaterSignature.shape.result,
+  isAsync: true,
 );
 final class _$ModuleGreetDeclaration implements _$ModuleDeclaration {
   const _$ModuleGreetDeclaration(this.callback);
@@ -30,26 +60,9 @@ final class _$ModuleGreetDeclaration implements _$ModuleDeclaration {
   HostCallableShape get shape => _$ModuleGreetShape;
   final String Function(_$ModuleGreetArgs args) callback;
   String call(_$ModuleGreetArgs args) => callback(args);
+  HostSignature<((String, int), bool), String> get signature => _$ModuleGreetSignature;
+  _$ModuleGreetArgs arguments(((String, int), bool) value) => _$ModuleGreetArgs(value.$1.$1, value.$1.$2, value.$2);
 }
-final class _$ModuleScalarArgs {
-  const _$ModuleScalarArgs(this.flag, this.amount, this.payload, this.empty, this.tagged);
-  final bool flag;
-  final double amount;
-  final Uint8List payload;
-  final () empty;
-  final MontyValue tagged;
-}
-final _$ModuleScalarShape = HostCallableShape(
-  parameters: [
-    const HostParameter<bool>.positionalOrKeyword('flag', HostTypes.boolean),
-    const HostParameter<double>.positionalOrKeyword('amount', HostTypes.floatValue),
-    const HostParameter<Uint8List>.positionalOrKeyword('payload', HostTypes.bytes),
-    const HostParameter<()>.positionalOrKeyword('empty', HostTypes.none),
-    const HostParameter<MontyValue>.positionalOrKeyword('tagged', HostTypes.any),
-  ],
-  result: HostTypes.none,
-  isAsync: false,
-);
 final class _$ModuleScalarDeclaration implements _$ModuleDeclaration {
   const _$ModuleScalarDeclaration(this.callback);
   @override
@@ -60,18 +73,9 @@ final class _$ModuleScalarDeclaration implements _$ModuleDeclaration {
   HostCallableShape get shape => _$ModuleScalarShape;
   final () Function(_$ModuleScalarArgs args) callback;
   () call(_$ModuleScalarArgs args) => callback(args);
+  HostSignature<((((bool, double), Uint8List), ()), MontyValue), ()> get signature => _$ModuleScalarSignature;
+  _$ModuleScalarArgs arguments(((((bool, double), Uint8List), ()), MontyValue) value) => _$ModuleScalarArgs(value.$1.$1.$1.$1, value.$1.$1.$1.$2, value.$1.$1.$2, value.$1.$2, value.$2);
 }
-final class _$ModuleIdentityArgs {
-  const _$ModuleIdentityArgs(this.value);
-  final int value;
-}
-final _$ModuleIdentityShape = HostCallableShape(
-  parameters: [
-    const HostParameter<int>.positionalOrKeyword('value', HostTypes.intValue),
-  ],
-  result: HostTypes.intValue,
-  isAsync: false,
-);
 final class _$ModuleIdentityDeclaration implements _$ModuleDeclaration {
   const _$ModuleIdentityDeclaration(this.callback);
   @override
@@ -82,16 +86,9 @@ final class _$ModuleIdentityDeclaration implements _$ModuleDeclaration {
   HostCallableShape get shape => _$ModuleIdentityShape;
   final int Function(_$ModuleIdentityArgs args) callback;
   int call(_$ModuleIdentityArgs args) => callback(args);
+  HostSignature<int, int> get signature => _$ModuleIdentitySignature;
+  _$ModuleIdentityArgs arguments(int value) => _$ModuleIdentityArgs(value);
 }
-final class _$ModuleLaterArgs {
-  const _$ModuleLaterArgs();
-}
-final _$ModuleLaterShape = HostCallableShape(
-  parameters: [
-  ],
-  result: HostTypes.bytes,
-  isAsync: true,
-);
 final class _$ModuleLaterDeclaration implements _$ModuleDeclaration {
   const _$ModuleLaterDeclaration(this.callback);
   @override
@@ -102,17 +99,25 @@ final class _$ModuleLaterDeclaration implements _$ModuleDeclaration {
   HostCallableShape get shape => _$ModuleLaterShape;
   final Future<Uint8List> Function(_$ModuleLaterArgs args) callback;
   Future<Uint8List> call(_$ModuleLaterArgs args) => callback(args);
+  HostSignature<(), Uint8List> get signature => _$ModuleLaterSignature;
+  _$ModuleLaterArgs arguments(() value) => _$ModuleLaterArgs();
 }
-Map<String, _$ModuleDeclaration> _$moduleModule({
+final class _$ModuleModuleDeclarations {
+  const _$ModuleModuleDeclarations(this.functions);
+  String get name => 'module';
+  String? get docs => 'Scalar host tools.';
+  final Map<String, _$ModuleDeclaration> functions;
+}
+_$ModuleModuleDeclarations _$moduleModule({
   required String Function(_$ModuleGreetArgs args) greet,
   required () Function(_$ModuleScalarArgs args) scalar,
   required int Function(_$ModuleIdentityArgs args) identity,
   required Future<Uint8List> Function(_$ModuleLaterArgs args) later,
 }) {
-  return Map.unmodifiable({
+  return _$ModuleModuleDeclarations(Map.unmodifiable({
     'greet': _$ModuleGreetDeclaration(greet),
     'scalar': _$ModuleScalarDeclaration(scalar),
     'identity': _$ModuleIdentityDeclaration(identity),
     'later': _$ModuleLaterDeclaration(later),
-  });
+  }));
 }

@@ -4,4 +4,4 @@ environment:
   sdk: ^3.14.0
 dependencies:
   dart_monty:
-    path: /Users/runyaga/dev/dart_monty2/packages/dart_monty
+    path: ../../../../dart_monty2/packages/dart_monty

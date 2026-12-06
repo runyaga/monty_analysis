@@ -377,3 +377,54 @@ A manual fixture descriptor needs explicit generic arguments, as the runtime val
 Generated parameters already carry those arguments.
 All generated kernels, package caches and lockfiles remain ignored.
 No commit or edit to dart_monty2 occurs in this task.
+
+
+## A1 group 1 review fixes (2026-12-05)
+
+The emitter constructs HostSignature and HostParameters before callbacks.
+The registration boundary receives signatures, product adapters, parameters, docs and async flags.
+Module declarations retain their name, documentation and immutable function map.
+Aliases retain Python names and use mapped Dart names on the scalar path.
+Mixed scalar and deferred jobs require separate Dart libraries.
+Invalid module names fail before output writes.
+The scalar path rejects object with guidance to use typing.Any.
+The ADR assigns HostTypes.any to Any and defines no object descriptor.
+
+Decision sources:
+
+- Factory knowledge: dart_monty2/docs/adr/NNNN-host-callable-declarations.md@46f6f5539bf715b36841fa933d4481d7ab0f8291.
+- Checkout: dart_monty2/docs/adr/NNNN-host-callable-declarations.md@308a89d716e08833a3254222aa421437e7be4880:103-111,147-165,475,681-685,728-730.
+- Public API: dart_monty2/packages/dart_monty/lib/dart_monty.dart@308a89d716e08833a3254222aa421437e7be4880:59-74.
+- Runtime builders: packages/dart_monty/lib/src/protocol/declarations/host_signature.dart:20-27 and host_parameters.dart:42-48.
+
+The ADR requires binder-produced functions for HostBindings.
+The checkout exposes builders, but lacks bindSync, bindAsync, HostCall and HostRecovery.
+The generated declaration holders remain temporary until H5 exports those contracts.
+H5 callback and registration changes belong in emit_scalar_registration.
+
+The Python unittest suite runs verify.py through a subprocess.
+Missing Dart or dart_monty2 produces an explicit skip reason.
+The fixture uses a relative dependency and accepts DART_MONTY2_PATH for another checkout.
+The verifier restores its temporary pubspec_overrides.yaml after dependency resolution.
+Eight negative checks cover int, void, MontyValue and BigInt in functions and class forms.
+
+Commands and final results:
+
+- `git -C ~/dev/monty_analysis-a1g2 show bd1190c --stat`: inspected group 2 overlap.
+- `python3 -m unittest discover -s test -p 'test*.py'`: exit 0. Tail: `Ran 22 tests in 3.879s`, `OK`.
+- `python3 test/fixtures/runtime_consumer/verify.py`: exit 0. Tail: `PASS: analyzer rejects generated sync callback returning Future<BigInt> (class)`.
+- `dart analyze --fatal-infos`: analysis reports `No issues found!`, then telemetry access fails with exit 1.
+- `dart test`: exit 1 from restricted telemetry file access.
+- `cd plugin && dart test`: exit 1 from restricted telemetry file access.
+- `dart --suppress-analytics analyze --fatal-infos`: exit 0. Tail: `No issues found!`.
+- `dart --suppress-analytics test`: exit 0. Tail: `00:16 +8 ~1: All tests passed!`.
+- `cd plugin && dart --suppress-analytics test`: exit 0. Tail: `00:01 +36: All tests passed!`.
+- `DART_MONTY2_PATH=/nonexistent python3 -m unittest discover -s test -p 'test_emit.py' -k public_runtime_consumer -v`: exit 0, `OK (skipped=1)` with the checkout requirement.
+- `/usr/bin/env PATH=/usr/bin:/bin /usr/bin/python3 test/fixtures/runtime_consumer/verify.py`: exit 0, `SKIP: runtime consumer requires dart on PATH`.
+- `dart --suppress-analytics format test/fixtures/runtime_consumer/bin/probe.dart`: exit 0.
+- `git diff --check`: exit 0, no output.
+
+The root Dart suite skips its native checker test because the generated native asset is absent.
+Group 2 needs registration-entry conflict resolution and Any annotations in its object fixtures during rebase.
+The module fixture exposes its immutable map through functions.
+This task creates no commit and edits no dart_monty2 files.

@@ -11,14 +11,44 @@ final class _$SurfaceGreetArgs {
   final int count;
   final bool loud;
 }
+final _$SurfaceGreetSignature = HostSignature.parameter(const HostParameter<String>.positionalOnly('first_name', HostTypes.string)).and(const HostParameter<int>.positionalOrKeyword('count', HostTypes.intValue)).and(const HostParameter<bool>.keywordOnly('loud', HostTypes.boolean)).returns(HostTypes.string);
 final _$SurfaceGreetShape = HostCallableShape(
-  parameters: [
-    const HostParameter<String>.positionalOnly('first_name', HostTypes.string),
-    const HostParameter<int>.positionalOrKeyword('count', HostTypes.intValue),
-    const HostParameter<bool>.keywordOnly('loud', HostTypes.boolean),
-  ],
-  result: HostTypes.string,
+  parameters: _$SurfaceGreetSignature.shape.parameters,
+  result: _$SurfaceGreetSignature.shape.result,
   isAsync: false,
+);
+final class _$SurfaceScalarArgs {
+  const _$SurfaceScalarArgs(this.flag, this.amount, this.payload, this.empty, this.tagged);
+  final bool flag;
+  final double amount;
+  final Uint8List payload;
+  final () empty;
+  final MontyValue tagged;
+}
+final _$SurfaceScalarSignature = HostSignature.parameter(const HostParameter<bool>.positionalOrKeyword('flag', HostTypes.boolean)).and(const HostParameter<double>.positionalOrKeyword('amount', HostTypes.floatValue)).and(const HostParameter<Uint8List>.positionalOrKeyword('payload', HostTypes.bytes)).and(const HostParameter<()>.positionalOrKeyword('empty', HostTypes.none)).and(const HostParameter<MontyValue>.positionalOrKeyword('tagged', HostTypes.any)).returns(HostTypes.none);
+final _$SurfaceScalarShape = HostCallableShape(
+  parameters: _$SurfaceScalarSignature.shape.parameters,
+  result: _$SurfaceScalarSignature.shape.result,
+  isAsync: false,
+);
+final class _$SurfaceIdentityArgs {
+  const _$SurfaceIdentityArgs(this.value);
+  final int value;
+}
+final _$SurfaceIdentitySignature = HostSignature.parameter(const HostParameter<int>.positionalOrKeyword('value', HostTypes.intValue)).returns(HostTypes.intValue);
+final _$SurfaceIdentityShape = HostCallableShape(
+  parameters: _$SurfaceIdentitySignature.shape.parameters,
+  result: _$SurfaceIdentitySignature.shape.result,
+  isAsync: false,
+);
+final class _$SurfaceLaterArgs {
+  const _$SurfaceLaterArgs();
+}
+final _$SurfaceLaterSignature = HostSignature.empty().returns(HostTypes.bytes);
+final _$SurfaceLaterShape = HostCallableShape(
+  parameters: _$SurfaceLaterSignature.shape.parameters,
+  result: _$SurfaceLaterSignature.shape.result,
+  isAsync: true,
 );
 final class _$SurfaceGreetDeclaration implements _$SurfaceDeclaration {
   const _$SurfaceGreetDeclaration(this.callback);
@@ -30,26 +60,9 @@ final class _$SurfaceGreetDeclaration implements _$SurfaceDeclaration {
   HostCallableShape get shape => _$SurfaceGreetShape;
   final String Function(_$SurfaceGreetArgs args) callback;
   String call(_$SurfaceGreetArgs args) => callback(args);
+  HostSignature<((String, int), bool), String> get signature => _$SurfaceGreetSignature;
+  _$SurfaceGreetArgs arguments(((String, int), bool) value) => _$SurfaceGreetArgs(value.$1.$1, value.$1.$2, value.$2);
 }
-final class _$SurfaceScalarArgs {
-  const _$SurfaceScalarArgs(this.flag, this.amount, this.payload, this.empty, this.tagged);
-  final bool flag;
-  final double amount;
-  final Uint8List payload;
-  final () empty;
-  final MontyValue tagged;
-}
-final _$SurfaceScalarShape = HostCallableShape(
-  parameters: [
-    const HostParameter<bool>.positionalOrKeyword('flag', HostTypes.boolean),
-    const HostParameter<double>.positionalOrKeyword('amount', HostTypes.floatValue),
-    const HostParameter<Uint8List>.positionalOrKeyword('payload', HostTypes.bytes),
-    const HostParameter<()>.positionalOrKeyword('empty', HostTypes.none),
-    const HostParameter<MontyValue>.positionalOrKeyword('tagged', HostTypes.any),
-  ],
-  result: HostTypes.none,
-  isAsync: false,
-);
 final class _$SurfaceScalarDeclaration implements _$SurfaceDeclaration {
   const _$SurfaceScalarDeclaration(this.callback);
   @override
@@ -60,18 +73,9 @@ final class _$SurfaceScalarDeclaration implements _$SurfaceDeclaration {
   HostCallableShape get shape => _$SurfaceScalarShape;
   final () Function(_$SurfaceScalarArgs args) callback;
   () call(_$SurfaceScalarArgs args) => callback(args);
+  HostSignature<((((bool, double), Uint8List), ()), MontyValue), ()> get signature => _$SurfaceScalarSignature;
+  _$SurfaceScalarArgs arguments(((((bool, double), Uint8List), ()), MontyValue) value) => _$SurfaceScalarArgs(value.$1.$1.$1.$1, value.$1.$1.$1.$2, value.$1.$1.$2, value.$1.$2, value.$2);
 }
-final class _$SurfaceIdentityArgs {
-  const _$SurfaceIdentityArgs(this.value);
-  final int value;
-}
-final _$SurfaceIdentityShape = HostCallableShape(
-  parameters: [
-    const HostParameter<int>.positionalOrKeyword('value', HostTypes.intValue),
-  ],
-  result: HostTypes.intValue,
-  isAsync: false,
-);
 final class _$SurfaceIdentityDeclaration implements _$SurfaceDeclaration {
   const _$SurfaceIdentityDeclaration(this.callback);
   @override
@@ -82,16 +86,9 @@ final class _$SurfaceIdentityDeclaration implements _$SurfaceDeclaration {
   HostCallableShape get shape => _$SurfaceIdentityShape;
   final int Function(_$SurfaceIdentityArgs args) callback;
   int call(_$SurfaceIdentityArgs args) => callback(args);
+  HostSignature<int, int> get signature => _$SurfaceIdentitySignature;
+  _$SurfaceIdentityArgs arguments(int value) => _$SurfaceIdentityArgs(value);
 }
-final class _$SurfaceLaterArgs {
-  const _$SurfaceLaterArgs();
-}
-final _$SurfaceLaterShape = HostCallableShape(
-  parameters: [
-  ],
-  result: HostTypes.bytes,
-  isAsync: true,
-);
 final class _$SurfaceLaterDeclaration implements _$SurfaceDeclaration {
   const _$SurfaceLaterDeclaration(this.callback);
   @override
@@ -102,6 +99,8 @@ final class _$SurfaceLaterDeclaration implements _$SurfaceDeclaration {
   HostCallableShape get shape => _$SurfaceLaterShape;
   final Future<Uint8List> Function(_$SurfaceLaterArgs args) callback;
   Future<Uint8List> call(_$SurfaceLaterArgs args) => callback(args);
+  HostSignature<(), Uint8List> get signature => _$SurfaceLaterSignature;
+  _$SurfaceLaterArgs arguments(() value) => _$SurfaceLaterArgs();
 }
 Map<String, _$SurfaceDeclaration> _$surfaceFunctions({
   required String Function(_$SurfaceGreetArgs args) greet,

@@ -1,3 +1,4 @@
+"""Scalar host tools."""
 from typing import Any
 
 def greet(first_name: str, /, count: int, *, loud: bool) -> str:

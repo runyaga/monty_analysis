@@ -26,12 +26,15 @@ Future<void> main() async {
     identity: (args) => args.value,
     later: (args) async => Uint8List.fromList([1, 2]),
   );
-  final modules = _$moduleModule(
+  final module = _$moduleModule(
     greet: (args) => args.firstName,
     scalar: (args) => (),
     identity: (args) => args.value,
     later: (args) async => Uint8List(0),
   );
+  final modules = module.functions;
+  check(module.name == 'module', 'module name');
+  check(module.docs == 'Scalar host tools.', 'module docs');
   check(declarations.length == 4, 'free function inventory');
   check(modules.length == 4, 'module function inventory');
   final greet = declarations['greet']! as _$SurfaceGreetDeclaration;
@@ -40,6 +43,14 @@ Future<void> main() async {
   check(
     greet(const _$SurfaceGreetArgs('Ada', 2, true)) == 'Ada:2:true',
     'typed callback arguments',
+  );
+  check(
+    greet.arguments((('Ada', 2), true)).firstName == 'Ada',
+    'product adapter',
+  );
+  check(
+    identical(greet.signature.shape.result, HostTypes.string),
+    'typed signature',
   );
   final expected = HostCallableShape(
     parameters: const [

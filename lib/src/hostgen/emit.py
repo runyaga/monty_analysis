@@ -61,6 +61,8 @@ class Lowering:
             self.tree = ast.parse(self.source, filename=job['source_path'])
         except SyntaxError as error:
             raise ValueError(f'{job["source_path"]}:{(error.lineno or 1) + job.get("source_line", 0)}:{(error.offset or 1) + self.indents[(error.lineno or 1)-1]}: MONTY_SYNTAX {error.msg}') from error
+        if not re.fullmatch(r'[a-zA-Z][a-zA-Z0-9_]*', job['name']) or camel(job['name']) in KEYWORDS:
+            self.config_error('name', 'invalid module name: ' + job['name'] + '; use an ASCII identifier whose camelCase form is not a Dart keyword')
         self.members = {}
         self.union_types = {}
         self.imports = {}
@@ -274,6 +276,8 @@ class Lowering:
         if annotation is None:
             return None
         text = ast.unparse(self.resolve(annotation))
+        if text == 'object':
+            self.error(annotation, 'object has no runtime descriptor; use typing.Any for tagged MontyValue')
         if text == 'int':
             typ = self.integer_policies.get(self.context, self.ints)
             return typ, 'HostTypes.intValue' if typ == 'int' else 'HostTypes.bigInt'
@@ -284,7 +288,6 @@ class Lowering:
             'bytes': ('Uint8List', 'HostTypes.bytes'),
             'None': ('()', 'HostTypes.none'),
             'Any': ('MontyValue', 'HostTypes.any'),
-            'object': ('MontyValue', 'HostTypes.any'),
         }.get(text)
 
     def scalar_functions(self):
@@ -314,27 +317,49 @@ class Lowering:
             if self.scalar_descriptor(node.returns) is None:
                 return None
             functions.append(node)
-        # Capability restrictions and aliases need the later registration adapter.
-        if self.job.get('capabilities') or self.job.get('aliases'):
+        # Capability restrictions need the later registration adapter.
+        if self.job.get('capabilities'):
             return None
         return functions
 
-    def emit_scalar_registration(self, entries, base):
+    def emit_scalar_registration(self, entries, base, module_name, module_docs):
         """Keep the pending H5 registration boundary in one emitter method."""
         job = self.job
         factory = '_$' + job['name'] + ('Functions' if job['inline'] else 'Module')
-        lines = [f'Map<String, {base}> {factory}({{'] if entries else [f'Map<String, {base}> {factory}() {{']
-        for method, args, result, declaration in entries:
+        lines = []
+        for entry in entries:
+            method, args, result, declaration = entry['callback']
+            lines += [f'final class {declaration[1]} implements {base} {{',
+                      f'  const {declaration[1]}(this.callback);',
+                      '  @override', f'  String get name => {quote(declaration[0])};',
+                      '  @override', f'  String? get docs => {entry["docs"]};',
+                      '  @override', f'  HostCallableShape get shape => {entry["shape"]};',
+                      f'  final {result} Function({args} args) callback;',
+                      f'  {result} call({args} args) => callback(args);',
+                      f'  HostSignature<{entry["product"]}, {entry["result"]}> get signature => {entry["signature"]};',
+                      f'  {args} arguments({entry["product"]} value) => {args}({entry["unpack"]});', '}']
+        if not job['inline']:
+            module = '_$' + title(module_name) + 'ModuleDeclarations'
+            lines += [f'final class {module} {{', f'  const {module}(this.functions);',
+                      f'  String get name => {quote(module_name)};',
+                      f'  String? get docs => {quote(module_docs) if module_docs else "null"};',
+                      f'  final Map<String, {base}> functions;', '}']
+        return_type = f'Map<String, {base}>' if job['inline'] else module
+        lines.append(f'{return_type} {factory}(' + ('{' if entries else ') {'))
+        for entry in entries:
+            method, args, result, declaration = entry['callback']
             lines.append(f'  required {result} Function({args} args) {method},')
         if entries:
             lines.append('}) {')
-        lines.append('  return Map.unmodifiable({')
-        for method, args, result, declaration in entries:
+        lines.append('  return ' + ('' if job['inline'] else module + '(') + 'Map.unmodifiable({')
+        for entry in entries:
+            method, args, result, declaration = entry['callback']
             lines.append(f'    {quote(declaration[0])}: {declaration[1]}({method}),')
-        lines += ['  });', '}']
+        lines += ['  });' if job['inline'] else '  }));', '}']
         if job['form'] == 'class':
             lines.append(f'abstract interface class _${title(job["name"])}Host {{')
-            for method, args, result, declaration in entries:
+            for entry in entries:
+                method, args, result, declaration = entry['callback']
                 lines.append(f'  {result} {method}({args} args);')
             lines.append('}')
         return lines
@@ -363,11 +388,13 @@ class Lowering:
             if len(set(fields)) != len(fields):
                 self.error(fn, 'Dart parameter name collision')
             descriptors = []
+            types = []
             lines += [f'final class {args_class} {{',
                       f'  const {args_class}(' + ', '.join('this.' + f for f in fields) + ');']
             for (arg, kind), field in zip(params, fields):
                 self.context = fn.name + '.' + arg.arg
                 typ, descriptor = self.scalar_descriptor(arg.annotation)
+                types.append(typ)
                 lines.append(f'  final {typ} {field};')
                 descriptors.append(f'const HostParameter<{typ}>.{kind}({quote(arg.arg)}, {descriptor})')
             lines.append('}')
@@ -377,19 +404,25 @@ class Lowering:
             callback_result = f'Future<{result}>' if is_async else result
             docs = ast.get_docstring(fn)
             shape = prefix + 'Shape'
-            lines += [f'final {shape} = HostCallableShape(', '  parameters: [']
-            lines += [f'    {parameter},' for parameter in descriptors]
-            lines += ['  ],', f'  result: {descriptor},',
-                      f'  isAsync: {str(is_async).lower()},', ');',
-                      f'final class {declaration} implements {base} {{',
-                      f'  const {declaration}(this.callback);',
-                      '  @override', f'  String get name => {quote(fn.name)};',
-                      '  @override', f'  String? get docs => {quote(docs) if docs else "null"};',
-                      '  @override', f'  HostCallableShape get shape => {shape};',
-                      f'  final {callback_result} Function({args_class} args) callback;',
-                      f'  {callback_result} call({args_class} args) => callback(args);', '}']
-            entries.append((method, args_class, callback_result, (fn.name, declaration)))
-        lines += self.emit_scalar_registration(entries, base)
+            signature = prefix + 'Signature'
+            builder = ('HostSignature.parameter(' + descriptors[0] + ')' if descriptors else 'HostSignature.empty()')
+            for parameter in descriptors[1:]:
+                builder += '.and(' + parameter + ')'
+            lines += [f'final {signature} = {builder}.returns({descriptor});']
+            lines += [f'final {shape} = HostCallableShape(',
+                      f'  parameters: {signature}.shape.parameters,',
+                      f'  result: {signature}.shape.result,',
+                      f'  isAsync: {str(is_async).lower()},', ');']
+            product = types[0] if types else '()'
+            values = ['value'] if types else []
+            for typ in types[1:]:
+                product = f'({product}, {typ})'
+                values = [value.replace('value', 'value.$1', 1) for value in values] + ['value.$2']
+            entries.append(dict(callback=(method, args_class, callback_result, (fn.name, declaration)),
+                                signature=signature, product=product, result=result,
+                                unpack=', '.join(values), shape=shape, parameters=descriptors,
+                                is_async=is_async, docs=quote(docs) if docs else 'null'))
+        lines += self.emit_scalar_registration(entries, base, self.job['name'], ast.get_docstring(self.tree))
         return '\n'.join(lines)
 
     def emit(self):
@@ -879,7 +912,11 @@ def main():
     files = {}
     for library, jobs in groups.items():
         header = '// GENERATED by hostgen. Do not edit.\n// Divergence: annotations enforce eager conversion for host safety (upstream crates/monty-python/src/external.rs:105 at 1.7.0).\n// Input SHA256: ' + json.dumps(payload['hashes'], sort_keys=True) + '\n'
-        files[pathlib.Path(library).with_suffix('.g.dart')] = header + f"part of '{pathlib.Path(library).name}';\n" + '\n'.join(Lowering(job).emit() for job in jobs) + '\n'
+        lowerings = [Lowering(job) for job in jobs]
+        paths = [lowering.scalar_functions() is not None for lowering in lowerings]
+        if any(paths) and not all(paths):
+            raise ValueError(f'{library}: cannot mix scalar and deferred hostgen jobs in one library; split the jobs into separate Dart libraries')
+        files[pathlib.Path(library).with_suffix('.g.dart')] = header + f"part of '{pathlib.Path(library).name}';\n" + '\n'.join(lowering.emit() for lowering in lowerings) + '\n'
     for job in payload['jobs']:
         lowering = Lowering(job)
         for suffix, content in presentations(lowering).items():
