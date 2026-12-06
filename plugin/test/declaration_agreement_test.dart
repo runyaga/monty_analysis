@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer_testing/analysis_rule/analysis_rule.dart';
 import 'package:dart_monty/dart_monty.dart';
+import 'package:dart_monty/src/core/host_bindings.dart' show FrozenHostBindings;
 import 'package:monty_analysis_plugin/src/declaration_facts.dart';
 import 'package:monty_analysis_plugin/src/invalid_declaration.dart';
 import 'package:test/test.dart';
@@ -41,6 +42,165 @@ final cases = <Case>[
   (callable: null, parameters: [p('x', 'positionalOnly', true), p('y', 'positionalOrKeyword', true)], category: null),
   (callable: null, parameters: [p('x', 'keywordOnly', true), p('y', 'keywordOnly')], category: null),
 ];
+
+typedef ValueCase = ({
+  String descriptor,
+  String marker,
+  String parameterType,
+  HostParameter<Object?> Function() runtime,
+  String? category,
+  String path,
+});
+ValueCase v<T>(
+  String descriptor,
+  HostType<T> Function() type,
+  String source,
+  HostDefault<T> value, {
+  String? category,
+  String path = 'x',
+}) => (
+  descriptor: descriptor,
+  parameterType: '$T'.replaceAll('HostOptional', 'm.HostOptional').replaceAll('HostUnion', 'm.HostUnion'),
+  marker:
+      'const m.${value.runtimeType.toString().replaceAll('HostOptional', 'm.HostOptional').replaceAll('HostUnion', 'm.HostUnion')}.value($source)',
+  runtime: () => HostParameter<T>.keywordOnly('x', type(), defaultValue: value),
+  category: category,
+  path: path,
+);
+final valueCases = <ValueCase>[
+  v<int>('intValue', () => HostTypes.intValue, '1', const HostDefault<int>.value(1)),
+  v<int>(
+    'intValue',
+    () => HostTypes.intValue,
+    '9007199254740993',
+    const HostDefault<int>.value(9007199254740993),
+    category: 'portable int range',
+  ),
+  v<double>('floatValue', () => HostTypes.floatValue, '1.0', const HostDefault<double>.value(1.0)),
+  v<bool>('boolean', () => HostTypes.boolean, 'true', const HostDefault<bool>.value(true)),
+  v<String>('string', () => HostTypes.string, "'ok'", const HostDefault<String>.value('ok')),
+  v<()>('none', () => HostTypes.none, '()', const HostDefault<()>.value(())),
+  v<int?>(
+    'nullable(m.HostTypes.intValue)',
+    () => HostTypes.nullable(HostTypes.intValue),
+    'null',
+    const HostDefault<int?>.value(null),
+  ),
+  v<int?>(
+    'nullable(m.HostTypes.intValue)',
+    () => HostTypes.nullable(HostTypes.intValue),
+    '1',
+    const HostDefault<int?>.value(1),
+  ),
+  v<int?>(
+    'nullable(m.HostTypes.intValue)',
+    () => HostTypes.nullable(HostTypes.intValue),
+    '1',
+    const HostDefault<int>.value(1),
+    category: 'default representation',
+  ),
+  v<List<int>>(
+    'list(m.HostTypes.intValue)',
+    () => HostTypes.list(HostTypes.intValue),
+    'const <int>[1]',
+    const HostDefault<List<int>>.value([1]),
+  ),
+  v<Set<int>>(
+    'set(m.HostTypes.intValue)',
+    () => HostTypes.set(HostTypes.intValue),
+    'const <int>{1}',
+    const HostDefault<Set<int>>.value({1}),
+  ),
+  v<Map<String, int>>(
+    'map(m.HostTypes.string, m.HostTypes.intValue)',
+    () => HostTypes.map(HostTypes.string, HostTypes.intValue),
+    "const <String, int>{'a': 1}",
+    const HostDefault<Map<String, int>>.value({'a': 1}),
+  ),
+  for (final (descriptor, type) in <(String, HostType<Object?>)>[
+    ('intValue', HostTypes.intValue),
+    ('bigInt', HostTypes.bigInt),
+    ('floatValue', HostTypes.floatValue),
+    ('boolean', HostTypes.boolean),
+    ('bytes', HostTypes.bytes),
+    ('any', HostTypes.any),
+    ('none', HostTypes.none),
+    ('list(m.HostTypes.intValue)', HostTypes.list(HostTypes.intValue)),
+    ('set(m.HostTypes.intValue)', HostTypes.set(HostTypes.intValue)),
+    ('map(m.HostTypes.intValue, m.HostTypes.intValue)', HostTypes.map(HostTypes.intValue, HostTypes.intValue)),
+  ])
+    v<List<Object?>>(
+      'tuple([m.HostTypes.$descriptor])',
+      () => HostTypes.tuple([type]),
+      'const <Object?>["bad"]',
+      const HostDefault<List<Object?>>.value(['bad']),
+      category: 'default representation',
+      path: 'x[0]',
+    ),
+  for (final bad in [false, true])
+    v<int>(
+      'literal(m.HostTypes.intValue, const [1, 2])',
+      () => HostTypes.literal(HostTypes.intValue, [1, 2]),
+      bad ? '3' : '2',
+      HostDefault<int>.value(bad ? 3 : 2),
+      category: bad ? 'literal membership' : null,
+    ),
+  v<String>(
+    'literal(m.HostTypes.string, const ["yes"])',
+    () => HostTypes.literal(HostTypes.string, ['yes']),
+    '"no"',
+    const HostDefault<String>.value('no'),
+    category: 'literal membership',
+  ),
+  for (final length in [0, 1, 2])
+    v<List<Object?>>(
+      'tuple([m.HostTypes.intValue])',
+      () => HostTypes.tuple([HostTypes.intValue]),
+      'const <Object?>[${List.filled(length, '1').join(',')}]',
+      HostDefault<List<Object?>>.value(List.filled(length, 1)),
+      category: length == 1 ? null : 'tuple length',
+    ),
+  v<List<Object?>>(
+    'tuple([m.HostTypes.intValue])',
+    () => HostTypes.tuple([HostTypes.intValue]),
+    'const <Object?>["bad"]',
+    const HostDefault<List<Object?>>.value(['bad']),
+    category: 'default representation',
+    path: 'x[0]',
+  ),
+  for (final present in [false, true])
+    v<HostOptional<int>>(
+      'omittable(m.HostTypes.intValue)',
+      () => HostTypes.omittable(HostTypes.intValue),
+      'm.HostOptional<int>.${present ? 'present(1)' : 'absent()'}',
+      HostDefault<HostOptional<int>>.value(present ? const HostOptional.present(1) : const HostOptional.absent()),
+    ),
+  for (final tag in [-1, 0, 1])
+    v<HostUnion>(
+      'union([m.HostTypes.intValue])',
+      () => HostTypes.union([HostTypes.intValue]),
+      'm.HostUnion($tag, 1)',
+      HostDefault<HostUnion>.value(HostUnion(tag, 1)),
+      category: tag == 0 ? null : 'union tag',
+    ),
+];
+String? defaultCategory(ValueCase record) {
+  try {
+    HostCallableShape(parameters: [record.runtime()], result: HostTypes.none);
+    return null;
+  } on InvalidHostDeclaration catch (error) {
+    expect(error.parameterPath, record.path);
+    if (error.reason.startsWith('Default representation differs')) return 'default representation';
+    return switch (error.reason) {
+      'Default has an invalid representation' => 'default representation',
+      'Default is outside literal values' => 'literal membership',
+      'Default has an invalid tuple length' => 'tuple length',
+      'Default has an invalid union tag' => 'union tag',
+      'Default exceeds portable int range' => 'portable int range',
+      _ => throw StateError(error.reason),
+    };
+  }
+}
 
 HostParameter<int> runtimeParameter(Parameter p) {
   final value = p.optional ? const HostDefault.value(1) : null;
@@ -118,6 +278,9 @@ class HostSignature {
   }
 }
 
+ExternalFunction bindHint<T>(String name, HostType<T> type) =>
+    HostSignature.empty().returns(type).bindSync(name, (_, _) => throw 'never execute');
+
 void main() {
   late DeclarationFixture fixture;
   setUp(() => fixture = DeclarationFixture()..setUp());
@@ -138,6 +301,126 @@ void main() {
             : jsonEncode(invalid.name);
       }
       await fixture.check(body, record.category, span: span);
+    });
+  }
+  for (final (index, record) in valueCases.indexed) {
+    test('default agreement $index ${record.descriptor}', () async {
+      expect(defaultCategory(record), record.category);
+      await fixture.check(
+        '${shape("[m.HostParameter<${record.parameterType}>.keywordOnly('x', m.HostTypes.${record.descriptor}, defaultValue: ${record.marker})]")};',
+        record.category,
+        span: record.marker,
+      );
+    });
+  }
+  for (final name in ['int', 'list', 'Literal', 'unrelated']) {
+    test('shadowed annotation agreement $name', () async {
+      final type = name == 'list'
+          ? HostTypes.list(HostTypes.intValue)
+          : name == 'Literal'
+          ? HostTypes.literal(HostTypes.intValue, [1])
+          : HostTypes.intValue;
+      final descriptor = name == 'list'
+          ? 'm.HostTypes.list(m.HostTypes.intValue)'
+          : name == 'Literal'
+          ? 'm.HostTypes.literal(m.HostTypes.intValue, const [1])'
+          : 'm.HostTypes.intValue';
+      String? category;
+      try {
+        FrozenHostBindings(
+          HostBindings(
+            functions: [
+              name == 'list'
+                  ? bindHint(name, HostTypes.list(HostTypes.intValue))
+                  : name == 'Literal'
+                  ? bindHint(name, HostTypes.literal(HostTypes.intValue, [1]))
+                  : bindHint(name, HostTypes.intValue),
+            ],
+          ),
+        );
+      } on InvalidHostDeclaration catch (error) {
+        expect(error.reason, startsWith('Shadowed annotation:'));
+        expect(error.parameterPath, type.annotation);
+        category = 'annotation shadowing';
+      }
+      expect(category, name == 'unrelated' ? null : 'annotation shadowing');
+      await fixture.check(
+        'm.HostBindings(functions: [m.HostSignature.empty().returns($descriptor).bindSync("$name", (_, _) => throw "never execute")]);',
+        category,
+        span: descriptor,
+      );
+    });
+  }
+  for (final position in ['result', 'nested', 'variadic']) {
+    test('runtime accepts omission at $position', () async {
+      final optional = HostTypes.omittable(HostTypes.intValue);
+      final type = position == 'nested' ? HostTypes.list(optional) : optional;
+      HostCallableShape(
+        parameters: position == 'variadic' ? [HostParameter<HostOptional<int>>.varArgs('x', optional)] : [],
+        result: type,
+      );
+      final descriptor = position == 'nested'
+          ? 'm.HostTypes.list(m.HostTypes.omittable(m.HostTypes.intValue))'
+          : 'm.HostTypes.omittable(m.HostTypes.intValue)';
+      await fixture.check(
+        'm.HostCallableShape(parameters: ${position == 'variadic' ? "[m.HostParameter<m.HostOptional<int>>.varArgs('x', $descriptor)]" : '[]'}, result: $descriptor);',
+        null,
+      );
+    });
+  }
+  for (final value in [
+    'read()',
+    'm.HostDefault<int>.value(read())',
+    'const m.HostDefault<int>.value(1)..toString()',
+    'm.HostDefault<int>.recipe(id: "x", version: 1, create: () => throw "never execute")',
+  ]) {
+    test('opaque default abstains $value', () async {
+      await fixture.check(
+        'dynamic read() => throw "never execute"; ${shape("[m.HostParameter<int>.keywordOnly('x', m.HostTypes.intValue, defaultValue: $value)]")};',
+        null,
+      );
+    });
+  }
+  test('opaque binding context abstains from shadowing', () async {
+    await fixture.check(
+      'dynamic read() => []; m.HostBindings(functions: [m.HostSignature.empty().returns(m.HostTypes.intValue).bindSync("int", (_, _) => 1), ...read()]);',
+      null,
+    );
+  });
+  test('constant aliases retain default span', () async {
+    await fixture.check(
+      'const value = 3; final type = m.HostTypes.literal(m.HostTypes.intValue, const [1]); const marker = m.HostDefault<int>.value(value); ${shape("[m.HostParameter<int>.keywordOnly('x', type, defaultValue: marker)]")};',
+      'literal membership',
+      span: 'marker',
+    );
+  });
+  for (final (type, marker) in [
+    ('int', 'const m.HostDefault<String>.value("bad")'),
+    ('int', 'const m.HostDefault<int>.value("bad")'),
+    ('List<int>', 'const m.HostDefault<List<int>>.value(<int>["bad"])'),
+  ]) {
+    test('Dart assignment error suppresses dependent lint $marker', () async {
+      fixture.newFile(
+        fixture.testFile.path,
+        '${header}void main() { ${shape("[m.HostParameter<$type>.keywordOnly('x', ${type == 'int' ? 'm.HostTypes.intValue' : 'm.HostTypes.list(m.HostTypes.intValue)'}, defaultValue: $marker)]")}; }',
+      );
+      final result = await fixture.resolveFile(fixture.testFile.path);
+      expect(result.diagnostics.any((d) => d.diagnosticCode.severity.name == 'ERROR'), isTrue);
+      expect(
+        result.diagnostics.where((d) => d.diagnosticCode.lowerCaseName.endsWith('monty_invalid_declaration')),
+        isEmpty,
+      );
+    });
+  }
+  for (final body in [
+    "m.HostCallableShape(parameters: [], result: );",
+    "m.HostCallableShape(parameters: [m.HostParameter.keywordOnly()], result: m.HostTypes.intValue);",
+    'm.HostBindings(functions: [m.HostSignature.empty().returns().bindSync()]);',
+  ]) {
+    test('malformed declaration stays bounded $body', () async {
+      fixture.newFile(fixture.testFile.path, '${header}void main() { $body }');
+      final result = await fixture.resolveFile(fixture.testFile.path);
+      expect(result.diagnostics.any((d) => d.diagnosticCode.severity.name == 'ERROR'), isTrue);
     });
   }
   test('prefix, typedef alias, immutable locals and spread', () async {
@@ -214,6 +497,13 @@ s.and(m.HostParameter.positionalOrKeyword('y', m.HostTypes.intValue));
     await fixture.check(
       '${shape("[m.HostParameter.positionalOnly('x', m.HostTypes.intValue, defaultValue: const m.HostDefault.value(1)), m.HostParameter.positionalOrKeyword('y', m.HostTypes.omittable(m.HostTypes.intValue))]")};',
       null,
+    );
+  });
+  test('declaration inside a cascade argument still reports', () async {
+    await fixture.check(
+      "<Object>[]..add(m.HostSignature.empty().returns(m.HostTypes.intValue).bindSync('bad-name', (_, _) => 1));",
+      'callable name',
+      span: "'bad-name'",
     );
   });
   test('cascaded builder abstains', () async {

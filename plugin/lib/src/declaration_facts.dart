@@ -2,6 +2,8 @@
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
+import 'package:analyzer/dart/element/type.dart';
+import 'package:analyzer/dart/element/type_system.dart';
 
 enum FactState { known, invalid, unknown }
 
@@ -231,4 +233,219 @@ List<DeclarationIssue> structuralIssues(List<Fact<ParameterFacts>> parameters) {
     }
   }
   return issues;
+}
+
+class TypeFacts {
+  TypeFacts(this.span, this.kind, this.representation, this.children, [this.choices]);
+  final Expression span;
+  final String kind;
+  final DartType representation;
+  final List<TypeFacts> children;
+  final List<ValueFacts>? choices;
+  String get root => switch (kind) {
+    'intValue' || 'bigInt' => 'int',
+    'floatValue' => 'float',
+    'boolean' => 'bool',
+    'string' => 'str',
+    'any' => 'Any',
+    'none' => 'None',
+    'map' => 'dict',
+    'literal' => 'Literal',
+    'nullable' || 'omittable' || 'union' => children.first.root,
+    _ => kind,
+  };
+}
+
+class ValueFacts {
+  ValueFacts(this.span, this.scalar, [this.items = const []]);
+  final Expression span;
+  final Object? scalar;
+  final List<ValueFacts> items;
+}
+
+extension DeclarationValues on DeclarationFacts {
+  DartType? representation(Expression node) {
+    final type = node.staticType;
+    return type is InterfaceType && type.typeArguments.length == 1 ? type.typeArguments.single : null;
+  }
+
+  TypeFacts? descriptor(Expression? expression, [int depth = 0]) {
+    final node = resolve(expression);
+    if (node == null || depth > 32) return null;
+    Element? element;
+    if (node is PrefixedIdentifier) element = node.identifier.element;
+    if (node is PropertyAccess) element = node.propertyName.element;
+    final rep = representation(node);
+    if (rep == null) return null;
+    if (runtimeApi(element, 'HostTypes')) return TypeFacts(node, element!.name!, rep, []);
+    if (node is! MethodInvocation || node.isCascaded || !runtimeApi(node.methodName.element, 'HostTypes')) return null;
+    final kind = node.methodName.element?.name;
+    if (!{'nullable', 'omittable', 'list', 'set', 'map', 'tuple', 'union', 'literal'}.contains(kind)) return null;
+    final args = positional(node.argumentList);
+    final arity = {'map': 2, 'literal': 2}[kind] ?? 1;
+    if (args.length != arity) return null;
+    var inputs = args;
+    if (kind == 'tuple' || kind == 'union') {
+      final list = args.isEmpty ? null : resolve(args.first);
+      if (list is! ListLiteral || list.elements.any((e) => e is! Expression)) return null;
+      inputs = list.elements.cast<Expression>();
+    } else if (kind == 'literal') {
+      inputs = args.take(1).toList();
+    }
+    final children = <TypeFacts>[];
+    for (final input in inputs) {
+      final child = descriptor(input, depth + 1);
+      if (child == null) return null;
+      children.add(child);
+    }
+    if (children.isEmpty && kind != 'tuple') return null;
+    List<ValueFacts>? choices;
+    if (kind == 'literal') {
+      if (args.length != 2) return null;
+      choices = constant(args[1], depth + 1)?.items;
+      if (choices == null || choices.isEmpty) return null;
+    }
+    return TypeFacts(node, kind!, rep, children, choices);
+  }
+
+  ValueFacts? constant(Expression? expression, [int depth = 0]) {
+    final node = resolve(expression);
+    if (node == null || depth > 32) return null;
+    if (node is IntegerLiteral) return ValueFacts(node, node.value);
+    if (node is DoubleLiteral) return ValueFacts(node, node.value);
+    if (node is BooleanLiteral) return ValueFacts(node, node.value);
+    if (node is SimpleStringLiteral) return ValueFacts(node, node.value);
+    if (node is NullLiteral) return ValueFacts(node, null);
+    if (node is RecordLiteral && node.fields.isEmpty) return ValueFacts(node, ());
+    if (node is PrefixExpression && node.operator.lexeme == '-') {
+      final value = constant(node.operand, depth + 1)?.scalar;
+      if (value is num) return ValueFacts(node, -value);
+    }
+    if (node is SetOrMapLiteral && node.isConst) {
+      final items = <ValueFacts>[];
+      for (final item in node.elements) {
+        final expressions = item is MapLiteralEntry
+            ? [item.key, item.value]
+            : item is Expression
+            ? [item]
+            : <Expression>[];
+        if (expressions.isEmpty) return null;
+        for (final expression in expressions) {
+          final value = constant(expression, depth + 1);
+          if (value == null) return null;
+          items.add(value);
+        }
+      }
+      return ValueFacts(node, null, items);
+    }
+    if (node is ListLiteral && node.isConst) {
+      final items = <ValueFacts>[];
+      for (final item in node.elements) {
+        if (item is! Expression) return null;
+        final value = constant(item, depth + 1);
+        if (value == null) return null;
+        items.add(value);
+      }
+      return ValueFacts(node, null, items);
+    }
+    if (node is InstanceCreationExpression && node.isConst) {
+      final constructor = node.constructorName.element;
+      final owner = constructor?.enclosingElement.name;
+      if (owner != 'HostOptional' && owner != 'HostUnion') return null;
+      if (!runtimeApi(constructor, owner!)) return null;
+      final items = <ValueFacts>[];
+      for (final arg in positional(node.argumentList)) {
+        final value = constant(arg, depth + 1);
+        if (value == null) return null;
+        items.add(value);
+      }
+      return ValueFacts(node, constructor?.name, items);
+    }
+    return null;
+  }
+
+  DeclarationIssue? defaultIssue(Expression expression, TypeSystem types) {
+    final node = resolve(expression);
+    if (node is! InstanceCreationExpression || !runtimeApi(node.constructorName.element, 'HostParameter')) return null;
+    final args = positional(node.argumentList);
+    if (args.length != 2) return null;
+    final type = descriptor(args[1]);
+    final markerExpression = named(node.argumentList, 'defaultValue');
+    final marker = resolve(markerExpression);
+    if (type == null ||
+        marker is! InstanceCreationExpression ||
+        !runtimeApi(marker.constructorName.element, 'HostDefault', 'value'))
+      return null;
+    final values = positional(marker.argumentList);
+    if (values.length != 1) return null;
+    final value = constant(values.single);
+    if (value == null) return null;
+    final parameterRep = representation(node);
+    final defaultRep = representation(marker);
+    if (parameterRep == null || defaultRep == null) return null;
+    if (!types.isAssignableTo(value.span.staticType!, defaultRep)) return null;
+    if (!types.isAssignableTo(defaultRep, parameterRep)) return null;
+    if (parameterRep != type.representation) return null;
+    bool wellTyped(ValueFacts value) {
+      final own = value.span.staticType;
+      if (own is InterfaceType && (value.span is ListLiteral || value.span is SetOrMapLiteral)) {
+        for (final (index, item) in value.items.indexed) {
+          final slot = own.typeArguments.length == 2 ? index % 2 : 0;
+          if (own.typeArguments.isEmpty || !types.isAssignableTo(item.span.staticType!, own.typeArguments[slot]))
+            return false;
+        }
+      }
+      return value.items.every(wellTyped);
+    }
+
+    if (!wellTyped(value)) return null;
+    final category = defaultRep != type.representation ? 'default representation' : validateValue(type, value, types);
+    return category == null ? null : (span: markerExpression!, category: category);
+  }
+
+  String? validateValue(TypeFacts type, ValueFacts value, TypeSystem types, [int depth = 0]) {
+    if (depth > 32 || --_remaining < 0) return null;
+    final valueType = value.span.staticType;
+    if (valueType == null) return null;
+    if (!types.isSubtypeOf(valueType, type.representation)) return 'default representation';
+    final children = type.children;
+    if (type.kind == 'nullable') {
+      return value.span is NullLiteral ? null : validateValue(children.single, value, types, depth + 1);
+    }
+    if (type.kind == 'omittable') {
+      return value.scalar == 'present' && value.items.length == 1
+          ? validateValue(children.single, value.items.single, types, depth + 1)
+          : null;
+    }
+    if (type.kind == 'union' && value.items.length == 2) {
+      final tag = value.items.first.scalar;
+      if (tag is! int) return null;
+      if (tag < 0 || tag >= children.length) return 'union tag';
+      return validateValue(children[tag], value.items.last, types, depth + 1);
+    }
+    if (type.kind == 'literal') {
+      final nested = validateValue(children.single, value, types, depth + 1);
+      if (nested != null) return nested;
+      return type.choices!.any((choice) => choice.scalar == value.scalar) ? null : 'literal membership';
+    }
+    if (type.kind == 'tuple' && children.length != value.items.length) return 'tuple length';
+    if (type.kind == 'map') {
+      for (final (index, item) in value.items.indexed) {
+        final issue = validateValue(children[index % 2], item, types, depth + 1);
+        if (issue != null) return issue;
+      }
+    }
+    if (type.kind == 'tuple' || type.kind == 'list' || type.kind == 'set') {
+      for (final (index, item) in value.items.indexed) {
+        final issue = validateValue(type.kind == 'tuple' ? children[index] : children.single, item, types, depth + 1);
+        if (issue != null) return issue;
+      }
+    }
+    if (type.kind == 'intValue' &&
+        value.scalar is int &&
+        ((value.scalar! as int) < -9007199254740992 || (value.scalar! as int) > 9007199254740992)) {
+      return 'portable int range';
+    }
+    return null;
+  }
 }
