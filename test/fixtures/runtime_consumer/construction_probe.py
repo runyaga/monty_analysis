@@ -195,6 +195,75 @@ def generate_scanner_inputs(emitter):
     return len(accepted) * 4, len(rejected)
 
 
+def container_default_cases():
+    """Cross literal keys with scalar, tuple, union and container annotation shapes."""
+    shapes = [
+        ('int', '1, 2', True), ('str', "'a', 'b'", True),
+        ('bool', 'True, False', True), ('float', '1, 2', True),
+        ('bytes', "b'a', b'b'", True), ('None', 'None', True),
+        ('Any', '9007199254740992, 9007199254740993', True),
+        ('int | None', '1, None', True), ('Literal[1, 2]', '1, 2', True),
+        ('int | str', "1, 'a'", True), ('tuple[int, Any | None]', '(1, None), (2, None)', True),
+        ('tuple[()]', '()', True), ('list[int]', '1, 2', False),
+        ('set[str]', "'a', 'b'", False), ('dict[int, str]', '1, 2', False),
+        ('list[int | str]', "1, 'a'", False),
+    ]
+    for shape in ('float', 'float | str', 'str | float', 'float | None',
+                  'Literal[1e999, -1e999]', 'bool | float'):
+        if not shape.startswith('Literal'):
+            shapes += [(shape, '9007199254740992, 9007199254740993', False),
+                       (shape, '-9007199254740992, -9007199254740993', False),
+                       (shape, '9007199254740993, 9007199254740992.0', False),
+                       (shape, '9007199254740992, 9007199254740994', True),
+                       (shape, '9007199254740991, 9007199254740992', True),
+                       (shape, '1' + '0' * 309 + ', 1e999', False)]
+        shapes += [(shape, '1e999, -1e999', True)]
+    for shape, values in [('tuple[float]', '(9007199254740992,), (9007199254740993,)'),
+                          ('tuple[tuple[float | str]]', '((9007199254740992,),), ((9007199254740993,),)'),
+                          ('tuple[float] | str', '(9007199254740992,), (9007199254740993,)')]:
+        shapes += [(shape, values, False),
+                   (shape, values.replace('9007199254740993', '9007199254740994'), True)]
+    for shape in ('Any', 'float', 'bool | int', 'float | bool', 'int | float'):
+        shapes += [(shape, 'True, 1', True), (shape, '-0.0, 0.0', shape not in ('bool | int',))]
+    shapes += [('tuple[float, str]', '(9007199254740992, "a"), (9007199254740993, "b")', True),
+               ('Any', '(9007199254740992,), (9007199254740993,)', True),
+               ('Literal[1e999, -1e999]', '1, 2', False),
+               ('float | str', 'True, 2', True),
+               ('float | str', '-0.0, 1e999, -1e999', True)]
+    for key_shape, keys, accepted in shapes:
+        key_nodes = ast.parse('[' + keys + ']', mode='eval').body.elts
+        literals = [ast.unparse(key) for key in key_nodes]
+        for container, default in (
+                (f'set[{key_shape}]', '{' + ', '.join(literals) + '}'),
+                (f'dict[{key_shape}, str]', '{' + ', '.join(key + ': "x"' for key in literals) + '}')):
+            for annotation, value in [(container, default), (container + ' | None', default),
+                                      (f'list[{container}]', '[' + default + ']'),
+                                      (f'tuple[{container}]', '(' + default + ',)'),
+                                      (container + ' | str', default)]:
+                yield annotation, value, accepted
+
+
+def generate_container_defaults(emitter):
+    """Require generation rejection or successful runtime construction for each literal case."""
+    counts = [0, 0]
+    for policy in ('int', 'BigInt'):
+        for annotation, default, accepted in container_default_cases():
+            job = dict(name='literal_matrix', library='probe.dart', source_path='literal_matrix.pyi',
+                       source='from typing import Any, Literal\n' +
+                       f'def f(value: {annotation} = {default}) -> None: ...',
+                       inline=True, form='functions', integers=policy)
+            try:
+                emitter.Lowering(job).emit()
+            except ValueError as error:
+                assert not accepted, (job, str(error))
+                assert 'default' in str(error) and 'literal_matrix.pyi:' in str(error), str(error)
+                counts[1] += 1
+            else:
+                assert accepted, f'Accepted invalid container default: {job}'
+                counts[0] += 1
+    return counts
+
+
 def verify_construction(repo, root, runtime, run):
     tests = load(repo / 'test/test_emit.py', 'construction_tests')
     emitter = tests.emit
@@ -233,6 +302,7 @@ def verify_construction(repo, root, runtime, run):
         if not result.wasSuccessful():
             raise AssertionError(result.errors + result.failures)
         generated_scanner_counts = generate_scanner_inputs(emitter)
+        container_default_counts = generate_container_defaults(emitter)
         # Cross annotation shapes with every parameter kind and default position.
         annotations = ['int', 'str', 'bool', 'float', 'bytes', 'None', 'Any',
                        'int | None', 'list[int]', 'set[str]', 'dict[int, str]',
@@ -476,3 +546,4 @@ print('PASS: ${cases.length} generated cases construct, bind, call and check dec
         run('dart', str(directory / 'probe.dill'))
     print(f'PASS: {count} adversarial identifier spellings with defaults and variadics in both forms and registration modes')
     print(f'PASS: {generated_scanner_counts[0]} scanner input jobs generate and {generated_scanner_counts[1]} unsafe inputs fail before emission')
+    print(f'PASS: {container_default_counts[0]} literal container defaults construct and {container_default_counts[1]} invalid defaults fail generation')

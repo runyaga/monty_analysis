@@ -1112,3 +1112,80 @@ $ dart --suppress-analytics test
 The optional native checker asset is absent, so one Dart test skips.
 No files are staged or committed.
 No tracked files in `dart_monty2` change.
+
+
+## 2026-12-06 H5 container default uniqueness after conversion
+
+Hostgen rejects literal set elements and dict keys that collide after descriptor conversion.
+The diagnostic names both values and suggests distinct values or integer-preserving annotations.
+`encoded_default_key` models Monty scalar equality and recursive tuple encoding.
+Python numeric equality preserves bool/int equality, signed zero and infinities.
+Float annotations convert integers before the uniqueness check.
+Union keys use the same arm selection as literal emission.
+Union failures retain the collision diagnostic when every arm rejects the default.
+A later union arm can preserve distinct keys.
+
+Runtime default audit:
+
+| Runtime check | Generation enforcement in `lib/src/hostgen/emit.py` |
+| --- | --- |
+| Default marker and descriptor representations agree | `scalar_default` and `literal_expression` emit matching Dart generics and values. |
+| Scalar kinds, None, nullable values and recursive container contents match | `validate_default` checks each value. `literal_expression` emits the matching representation. |
+| Portable integers stay within ±2^53 | `validate_numeric_default` checks every typed integer depth. BigInt policies emit `BigInt.parse`. |
+| Integer-to-float coercion cannot overflow | `validate_numeric_default` checks conversion. `scalar_default` emits doubles. `float_default` preserves explicit infinities. |
+| Literal values belong to their declared scalar type and value set | `validate_default` checks exact Python types and membership. `descriptor` validates the literal base. |
+| Fixed tuples have matching lengths and element types | `validate_default` checks length and each element. `literal_expression` follows each descriptor. |
+| Union tags select valid arms with matching values | `union_default_arm` validates an enumerated arm. `literal_expression` and `scalar_default` emit that tag. |
+| Encoded sets and maps have distinct elements or keys | `validate_default_uniqueness` checks `encoded_default_key` results at every typed container depth. |
+| Decoded sets and maps have distinct converted elements or keys | Encoded uniqueness and portable numeric bounds prevent further merges for generated literal defaults. |
+| Bytes contain only byte values | Python bytes literals provide valid bytes. `scalar_default` and `tagged_default` emit those bytes. |
+| Any values use tagged Monty representations | `tagged_default` recursively emits supported literals and rejects unsupported values. |
+| Omittable values use absent or present wrappers | `validate_default` and `scalar_default` reject explicit HostOptional defaults. Omission uses the runtime wrapper. |
+| Callable references belong to the checkout and match their shapes | `is_scalar_annotation` rejects callable annotations. Hostgen emits no callable literal defaults. |
+| Nominal values satisfy codec types, metadata and payload conversion | `validate_default` rejects nominal literal defaults. Nominal defaults require caller-supplied typed recipes. |
+| Recipes have nonempty IDs and nonnegative versions | `scalar_default` emits the function/parameter ID and version 1 for generated collection recipes. |
+| Recipe creation and conversion complete without exceptions | Generated literal recipes contain only validated literal construction. Caller-supplied recipes and codecs remain runtime-checked. |
+
+`_prepareDefaults` evaluates each marker once by identity, then stores the encode/decode result per parameter.
+`HostExecutable.defaultValue` wraps evaluation and conversion failures in `InvalidHostDeclaration`.
+Generation cannot prove arbitrary caller-supplied Dart recipes or codecs safe without executing their code.
+The runtime checks those supplements for `= ...` defaults.
+Generated literal tuples decode into separate lists, bytes into separate buffers, and unions into tagged objects.
+Any values retain Monty equality. Portable scalar integers prevent additional numeric merges during decoding.
+
+`construction_probe.py` crosses literal set and dict keys with every annotation shape in the existing matrix.
+The cases include both integer policies and list, tuple, nullable and union wrappers.
+The matrix covers positive and negative precision boundaries, mixed integer/float keys, nested tuples, bool/int equality and signed zero.
+It covers infinities, overflow and non-colliding neighbours.
+Python literal evaluation collapses True/1 and signed-zero duplicates before descriptor conversion, matching Python container semantics.
+`test_emit.py` checks the matrix, collision diagnostics and a union arm that preserves keys.
+The generated consumer header and manifest contain the emitter fingerprint.
+
+Acceptance tails on `dart_monty2` main at `ff752bccdc2cf97027c96b8735d1ed8787ee0af9`:
+
+```text
+$ python3 -m unittest discover -s test -p 'test*.py'
+Ran 105 tests in 48.316s
+OK
+
+$ MONTY_ANALYSIS_REQUIRE_RUNTIME=1 python3 test/fixtures/runtime_consumer/verify.py
+PASS: 192 accepted and rejected scanner rule inputs agree with the Python port
+PASS: 4851 generated raw, narrowed and bare stubs pass runtime scanning
+PASS: 1617 generated cases construct, bind, call and check declared hints for every function
+PASS: 592 adversarial identifier spellings with defaults and variadics in both forms and registration modes
+PASS: 12 scanner input jobs generate and 30 unsafe inputs fail before emission
+PASS: 880 literal container defaults construct and 580 invalid defaults fail generation
+PASS: generated sync callback rejects Future<int>
+
+$ dart --suppress-analytics analyze --fatal-infos
+Analyzing monty_analysis-h5...
+No issues found!
+
+$ dart --suppress-analytics test
+00:15 +12 ~1: All tests passed!
+```
+
+The optional native checker asset is absent, so one Dart test skips.
+No files are staged or committed.
+No tracked files in `dart_monty2` change.
+Its existing untracked `packages/dart_monty_core/` directory remains untouched.

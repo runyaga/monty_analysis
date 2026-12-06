@@ -22,6 +22,10 @@ class Descriptor(NamedTuple):
     is_const: bool = False
 
 
+class _DefaultCollisionError(ValueError):
+    """Retain converted key failures when every union arm rejects a default."""
+
+
 def camel(name):
     first, *rest = name.split('_')
     return first + ''.join(s[:1].upper() + s[1:] for s in rest)
@@ -445,14 +449,14 @@ class Lowering:
         for child in ast.iter_child_nodes(node):
             self.validate_stub_ast(child, location)
 
-    def error(self, node, message):
+    def error(self, node, message, error_type=ValueError):
         line = getattr(node, 'lineno', 1)
         offset = getattr(node, 'col_offset', 0)
         text = self.source.splitlines()[line-1] if self.source.splitlines() else ''
         prefix = text.encode('utf-8')[:offset].decode('utf-8')
         column = len(prefix.encode('utf-16-le')) // 2 + 1 + (self.indents[line-1] if self.indents else 0) + (self.job.get('source_column', 0) if line == 1 else 0)
         code = 'MONTY_NAME_COLLISION' if 'collision' in message else ('MONTY_AMBIGUOUS_OVERLOAD' if message.startswith('ambiguous overload') else ('MONTY_SIGNATURE_OVERRIDE' if 'signature override' in message else 'MONTY_UNSUPPORTED_SOURCE'))
-        raise ValueError(f'{self.job["source_path"]}:{line + self.job.get("source_line", 0)}:{column}: {code} {message}')
+        raise error_type(f'{self.job["source_path"]}:{line + self.job.get("source_line", 0)}:{column}: {code} {message}')
 
     def config_error(self, key, message):
         location = self.job.get('option_locations', {}).get(key)
@@ -830,15 +834,53 @@ class Lowering:
         if shape in ('list', 'set'):
             for item in value:
                 self.validate_default(node, item, children[0], typ)
+            if shape == 'set':
+                self.validate_default_uniqueness(node, value, children[0], 'set element')
         elif shape == 'dict':
             for key, item in value.items():
                 self.validate_default(node, key, children[0], typ)
                 self.validate_default(node, item, children[1], typ)
+            self.validate_default_uniqueness(node, value, children[0], 'dict key')
         elif shape == 'tuple':
             if len(value) != len(children):
                 self.error(node, f'default does not match {typ}; use a compatible literal or change the parameter annotation')
             for item, child in zip(value, children):
                 self.validate_default(node, item, child, typ)
+
+    def encoded_default_key(self, node, value, annotation):
+        """Mirror Monty numeric equality and recursive tuple encoding for literal keys."""
+        shape, children = self.type_parts(annotation)
+        if shape == 'nullable':
+            return ('NoneType', None) if value is None else self.encoded_default_key(node, value, children[0])
+        if shape == 'union':
+            _, child = self.union_default_arm(node, value, children)
+            return self.encoded_default_key(node, value, child)
+        if shape == 'Literal':
+            shape = {type(None): 'None', bool: 'bool', int: 'int', float: 'float',
+                     str: 'str', bytes: 'bytes'}[type(value)]
+        if shape == 'float':
+            value = float(value)
+        elif shape == 'int':
+            value = int(value)
+        if type(value) is tuple:
+            return ('tuple', tuple(self.encoded_default_key(
+                node, item, ast.Name(id='Any') if shape == 'Any' else children[index])
+                for index, item in enumerate(value)))
+        if type(value) in (bool, int, float):
+            return ('number', value)
+        return (type(value).__name__, value)
+
+    def validate_default_uniqueness(self, node, values, annotation, kind):
+        """Reject distinct Python keys that merge after descriptor conversion."""
+        seen = {}
+        for value in sorted(values, key=repr) if type(values) is set else values:
+            encoded = self.encoded_default_key(node, value, annotation)
+            if encoded in seen:
+                self.error(node, f'default {kind}s {seen[encoded]!r} and {value!r} '
+                           'collide after runtime conversion. Use distinct converted values '
+                           'or preserve integer keys with Any or int using the BigInt policy',
+                           error_type=_DefaultCollisionError)
+            seen[encoded] = value
 
     def union_default_arm(self, node, value, children):
         """Prefer exact Python kinds, then validate arms in declaration order."""
@@ -852,12 +894,18 @@ class Lowering:
                              float: 'float', str: 'str', bytes: 'bytes',
                              list: 'list', set: 'set', dict: 'dict', tuple: 'tuple'}.get(type(value))
         ordered = sorted(enumerate(children), key=lambda item: not exact_kind(item[1]))
+        collision = None
         for index, child in ordered:
             try:
                 self.validate_default(node, value, child, self.descriptor(child).typ)
+            except _DefaultCollisionError as error:
+                collision = collision or error
+                continue
             except ValueError:
                 continue
             return index, child
+        if collision is not None:
+            raise collision
         self.error(node, 'union default matches no arm. Use a compatible literal or a typed recipe with = ...')
 
     def validate_numeric_default(self, node, value, typ):

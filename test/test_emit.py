@@ -46,6 +46,26 @@ class StubScannerTest(unittest.TestCase):
         self.assertGreater(accepted, 0)
         self.assertGreater(rejected, accepted)
 
+    def test_literal_container_default_matrix(self):
+        accepted, rejected = self.probe.generate_container_defaults(emit)
+        self.assertGreater(accepted, 0)
+        self.assertGreater(rejected, 0)
+
+    def test_converted_container_collision_diagnostic(self):
+        for annotation, default in (
+                ('set[float | str]', '{9007199254740992, 9007199254740993}'),
+                ('dict[float | str, int]', '{9007199254740992: 1, 9007199254740993: 2}'),
+                ('set[tuple[float]]', '{(9007199254740992,), (9007199254740993,)}'),
+                ('list[set[float]] | str', '[{9007199254740992, 9007199254740993}]')):
+            with self.subTest(annotation=annotation), self.assertRaisesRegex(
+                    ValueError, r'sample.pyi:1:.*collide after runtime conversion.*Use distinct'):
+                generate(f'def f(x: {annotation} = {default}) -> None: ...')
+
+    def test_union_default_can_preserve_keys_in_another_arm(self):
+        output = generate('from typing import Any\n'
+                          'def f(x: set[float] | set[Any] = {9007199254740992, 9007199254740993}) -> None: ...')
+        self.assertIn('HostUnion(1, <MontyValue>', output)
+
     def test_unknown_ast_construct_fails_closed(self):
         class FutureExpression(ast.expr):
             _fields = ()
