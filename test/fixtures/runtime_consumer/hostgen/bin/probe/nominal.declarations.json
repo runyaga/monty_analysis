@@ -1,0 +1,33 @@
+{
+  "capabilities": [
+    {
+      "accepted": true,
+      "name": "create",
+      "reason": null,
+      "refused_parameters": []
+    },
+    {
+      "accepted": true,
+      "name": "read",
+      "reason": null,
+      "refused_parameters": []
+    }
+  ],
+  "declarations": [
+    {
+      "docstring": null,
+      "name": "create",
+      "signature": "def create() -> str:\n    ..."
+    },
+    {
+      "docstring": null,
+      "name": "read",
+      "signature": "def read(value: str) -> str:\n    ..."
+    }
+  ],
+  "default_state_version": 1,
+  "library": "bin/probe.dart",
+  "module": "nominal",
+  "package": "hostgen_runtime_consumer",
+  "schema": 1
+}

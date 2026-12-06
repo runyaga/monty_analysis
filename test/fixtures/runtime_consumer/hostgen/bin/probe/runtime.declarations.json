@@ -1,0 +1,77 @@
+{
+  "capabilities": [
+    {
+      "accepted": true,
+      "name": "order",
+      "reason": null,
+      "refused_parameters": []
+    },
+    {
+      "accepted": true,
+      "name": "defaults",
+      "reason": null,
+      "refused_parameters": []
+    },
+    {
+      "accepted": true,
+      "name": "collect",
+      "reason": null,
+      "refused_parameters": []
+    },
+    {
+      "accepted": true,
+      "name": "union",
+      "reason": null,
+      "refused_parameters": []
+    },
+    {
+      "accepted": true,
+      "name": "omitted",
+      "reason": null,
+      "refused_parameters": []
+    },
+    {
+      "accepted": true,
+      "name": "_hidden",
+      "reason": null,
+      "refused_parameters": []
+    }
+  ],
+  "declarations": [
+    {
+      "docstring": null,
+      "name": "order",
+      "signature": "def order(first: int, second: int) -> int:\n    ..."
+    },
+    {
+      "docstring": null,
+      "name": "defaults",
+      "signature": "def defaults(value: int=7, /) -> int:\n    ..."
+    },
+    {
+      "docstring": null,
+      "name": "collect",
+      "signature": "def collect(first: int, /, *items: int, flag: bool, **options: int) -> int:\n    ..."
+    },
+    {
+      "docstring": null,
+      "name": "union",
+      "signature": "def union(value: int | str) -> int | str:\n    ..."
+    },
+    {
+      "docstring": null,
+      "name": "omitted",
+      "signature": "def omitted(*, value: HostOptional[int | None]) -> bool:\n    ..."
+    },
+    {
+      "docstring": null,
+      "name": "_hidden",
+      "signature": "def _hidden(x: int) -> int:\n    ..."
+    }
+  ],
+  "default_state_version": 1,
+  "library": "bin/probe.dart",
+  "module": "runtime",
+  "package": "hostgen_runtime_consumer",
+  "schema": 1
+}

@@ -5,3 +5,16 @@ environment:
 dependencies:
   dart_monty:
     path: ../../../../dart_monty2/packages/dart_monty
+dart_monty:
+  hostgen:
+    free:
+      integers: int
+    runtime:
+      library: bin/probe.dart
+      stubs: runtime.pyi
+      integers: int
+      aliases:
+        _hidden: hidden
+    nominal:
+      library: bin/probe.dart
+      stubs: nominal.pyi

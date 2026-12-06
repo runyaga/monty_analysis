@@ -1,5 +1,6 @@
 """Frozen hostgen lowering. CPython parses contracts and never executes them."""
 import ast
+import builtins
 import json
 import keyword
 import math
@@ -10,6 +11,7 @@ import subprocess
 import sys
 import textwrap
 import copy
+import unicodedata
 from typing import NamedTuple
 
 
@@ -18,6 +20,10 @@ class Descriptor(NamedTuple):
     expression: str
     uses_supplement: bool = False
     is_const: bool = False
+
+
+class _DefaultCollisionError(ValueError):
+    """Retain converted key failures when every union arm rejects a default."""
 
 
 def camel(name):
@@ -40,37 +46,286 @@ OBJECT_MEMBERS = {'toString', 'hashCode', 'runtimeType', 'noSuchMethod'}
 CORE_ANNOTATIONS = {'override', 'deprecated', 'pragma'}
 # Match MontyInt's inclusive exact range across Dart backends.
 PORTABLE_INT_LIMIT = 1 << 53
-# Dollar escapes separate Python names from types and generator-owned locals.
-FACTORY_LOCALS = set('supplement session state values functions p k self cls generatedFunctions bindingError invokeHandler invokeAsyncHandler coroutine validateAlias tryBind bindingValueIdentities'.split())
-LOCAL_NAMES = FACTORY_LOCALS | set('args value key item entry raw positionalKeywords keywordCount'.split())
-
 # Match the runtime's python_rules.dart sandbox module names.
 SANDBOX_MODULE_NAMES = set('asyncio base64 binascii bisect collections copy csv dataclasses datetime decimal functools gc hashlib itertools json math os pathlib posixpath random re sys time tomllib typing unicodedata'.split())
+# Inline dispatch cannot replace interpreter builtin bindings.
+INLINE_BUILTIN_NAMES = frozenset(dir(builtins))
 
 
-def runtime_annotation(node):
-    if node is None:
-        return 'null'
-    source = ast.unparse(node)
-    builtin = source in ('int', 'str', 'bool', 'float', 'bytes', 'list', 'dict', 'tuple', 'set', 'object', 'None')
-    return f'HostAnnotation({quote(source)}, isBuiltin: {str(builtin).lower()})'
+# Port of dart_monty's host_stub_symbols.dart acceptance rules.
+STUB_OPERATORS = set('''( ) [ ] { } : ; , . ... + - * / % @ & | ^ ~ < > = ** // << >> == != <= >= += -= *= /= %= @= &= |= ^= **= //= <<= >>='''.split())
+STUB_KEYWORDS = set('''False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield'''.split())
+STUB_LEXEME = re.compile(
+    r'\#[^\r\n]*|[a-zA-Z_]\w*|(?:0[xX][\da-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?[\d_]+)?[jJ]?)|\*\*=|//=|<<=|>>=|:=|==|!=|<=|>=|\+=|-=|\*=|/=|%=|@=|&=|\|=|\^=|\*\*|//|<<|>>|\.\.\.|\\(?:\r\n|[\r\n])|\r\n|[\r\n]|[^\S\r\n]+|.', re.ASCII)
 
 
-def runtime_declaration(fn):
-    positional = fn.args.posonlyargs + fn.args.args
-    defaults = [None] * (len(positional) - len(fn.args.defaults)) + fn.args.defaults
-    params = [(arg, default, 'positionalOnly' if arg in fn.args.posonlyargs else 'positionalOrKeyword') for arg, default in zip(positional, defaults)]
-    if fn.args.vararg:
-        params.append((fn.args.vararg, None, 'variadicPositional'))
-    params.extend((arg, default, 'keywordOnly') for arg, default in zip(fn.args.kwonlyargs, fn.args.kw_defaults))
-    if fn.args.kwarg:
-        params.append((fn.args.kwarg, None, 'variadicKeyword'))
-    tail = 'null'
-    for arg, default, kind in reversed(params):
-        default_source = quote(ast.unparse(default)) if default is not None else 'null'
-        tail = f'HostParameter({quote(arg.arg)}, type: {runtime_annotation(arg.annotation)}, kind: HostParameterKind.{kind}, defaultSource: {default_source}, next: {tail})'
-    docs = ast.get_docstring(fn)
-    return f'HostDeclaration({quote(fn.name)}, firstParameter: {tail}, returnType: {runtime_annotation(fn.returns)}, docs: {quote(docs) if docs else "null"}, isAsync: {str(isinstance(fn, ast.AsyncFunctionDef)).lower()})'
+class StubScanError(ValueError):
+    def __init__(self, source, offset, reason):
+        self.line = len(re.findall(r'\r\n|[\r\n]', source[:offset])) + 1
+        super().__init__(f'runtime stub scanner at line {self.line}: {reason}')
+
+
+class StubScanner:
+    """Check text with the runtime scanner's lexical and binding grammar."""
+
+    def __init__(self, source):
+        self.source = source
+
+    def refuse(self, offset, reason):
+        raise StubScanError(self.source, offset, reason)
+
+    def string_end(self, start):
+        quote = self.source[start]
+        delimiter = quote * 3 if self.source.startswith(quote * 3, start) else quote
+        offset = start + len(delimiter)
+        while offset < len(self.source):
+            if self.source.startswith(delimiter, offset):
+                return offset + len(delimiter)
+            if self.source[offset] == '\\':
+                offset += 3 if self.source.startswith('\r\n', offset + 1) else 2
+            else:
+                if self.source[offset] in '\r\n' and len(delimiter) == 1:
+                    self.refuse(start, 'unterminated string')
+                offset += 1
+        self.refuse(start, 'unterminated string')
+
+    def tokens(self):
+        offset = 0
+        while offset < len(self.source):
+            start = offset
+            if self.source[offset] in '\"\'':
+                offset = self.string_end(offset)
+                yield '<string>', start
+                continue
+            match = STUB_LEXEME.match(self.source, offset)
+            if match is None:
+                self.refuse(offset, 'unknown token')
+            text = match[0]
+            offset = match.end()
+            lower = text.lower()
+            if (lower in {'r', 'u', 'b', 'br', 'rb', 'f', 'fr', 'rf', 't', 'tr', 'rt'}
+                    and offset < len(self.source) and self.source[offset] in '\"\''):
+                if 'f' in lower or 't' in lower:
+                    self.refuse(start, 'interpolated string requires expression parsing')
+                offset = self.string_end(offset)
+                text = '<bytes>' if 'b' in lower else '<string>'
+            yield text, start
+
+    def lines(self):
+        tokens, brackets = [], []
+        for text, offset in self.tokens():
+            if text.startswith('#'):
+                continue
+            if text in {'\n', '\r\n', '\r'}:
+                if not brackets and tokens:
+                    yield tokens
+                    tokens = []
+                continue
+            if not text.strip():
+                continue
+            if text not in {'<string>', '<bytes>'}:
+                if text in {'global', 'nonlocal', ':='}:
+                    self.refuse(offset, text)
+                if text.startswith('\\'):
+                    self.refuse(offset, 'backslash continuation')
+                if not re.match(r'^(?:\d|\.\d)', text, re.ASCII):
+                    if not text.isascii():
+                        self.refuse(offset, 'identifier requires Unicode normalization')
+                    if not re.fullmatch(r'[\w.]+', text, re.ASCII) and text not in STUB_OPERATORS:
+                        self.refuse(offset, 'unknown token')
+                if text in {'(', '[', '{'}:
+                    brackets.append(text)
+                if text in {')', ']', '}'}:
+                    if not brackets or '([{'.index(brackets.pop()) != ')]}'.index(text):
+                        self.refuse(offset, 'unbalanced delimiter')
+            tokens.append((text, offset))
+        if brackets:
+            self.refuse(len(self.source), 'unclosed delimiter')
+        if tokens:
+            yield tokens
+
+    @staticmethod
+    def split(tokens, separator):
+        parts, depth, lambdas, start = [], 0, 0, 0
+        for i, (text, _) in enumerate(tokens):
+            if depth == 0 and text == 'lambda':
+                lambdas += 1
+            if depth == 0 and text == ':' and lambdas > 0:
+                lambdas -= 1
+                continue
+            if depth == 0 and lambdas == 0 and text == separator:
+                parts.append(tokens[start:i])
+                start = i + 1
+            depth += {'(': 1, '[': 1, '{': 1, ')': -1, ']': -1, '}': -1}.get(text, 0)
+        return parts + [tokens[start:]]
+
+    @classmethod
+    def find(cls, tokens, separator):
+        parts = cls.split(tokens, separator)
+        return -1 if len(parts) == 1 else len(parts[0])
+
+    @staticmethod
+    def unwrap(tokens):
+        if not tokens or tokens[0][0] not in {'(', '['}:
+            return tokens
+        depth = 0
+        for i, (text, _) in enumerate(tokens):
+            depth += {'(': 1, '[': 1, '{': 1, ')': -1, ']': -1, '}': -1}.get(text, 0)
+            if depth == 0:
+                return tokens[1:i] if i == len(tokens) - 1 else tokens
+        return tokens
+
+    @staticmethod
+    def binding_name(text):
+        return re.fullmatch(r'[a-zA-Z_]\w*', text, re.ASCII) and text not in STUB_KEYWORDS
+
+    def targets(self, tokens):
+        if not tokens:
+            self.refuse(len(self.source), 'empty binding target')
+        items = self.split(tokens, ',')
+        if len(items) > 1:
+            for item in items:
+                if item:
+                    self.targets(item)
+            return
+        inner = self.unwrap(tokens)
+        if len(inner) != len(tokens):
+            if inner:
+                self.targets(inner)
+        elif tokens[0][0] == '*':
+            self.targets(tokens[1:])
+        elif len(tokens) == 1 and self.binding_name(tokens[0][0]):
+            return
+        elif tokens[-1][0] == ']' or (len(tokens) > 2 and tokens[-2][0] == '.'):
+            return
+        else:
+            self.refuse(tokens[0][1], 'unknown binding target')
+
+    def simple_list(self, tokens):
+        for statement in self.split(tokens, ';'):
+            if statement:
+                self.simple(statement)
+
+    def simple(self, tokens):
+        first, offset = tokens[0]
+        if first in {'import', 'from'}:
+            start = 1 if first == 'import' else self.find(tokens, 'import') + 1
+            if start == 0:
+                self.refuse(offset, 'incomplete import')
+            items = tokens[start:]
+            if first == 'from':
+                if items and items[0][0] == '[':
+                    self.refuse(items[0][1], 'square bracket from import')
+                items = self.unwrap(items)
+            elif any(text in {'(', ')'} for text, _ in items):
+                self.refuse(offset, 'parenthesized import')
+            for item in self.split(items, ','):
+                if not item:
+                    continue
+                if any(text == '*' for text, _ in item):
+                    self.refuse(item[0][1], 'star import has unknown bindings')
+                name = item[0] if self.find(item, 'as') < 0 else item[-1]
+                if not self.binding_name(name[0]):
+                    self.refuse(name[1], 'unknown import binding')
+            return
+        if len(tokens) == 1 and first in {'pass', 'break', 'continue'}:
+            return
+        if first == 'type':
+            separator = self.find(tokens, '=')
+            if not (separator >= 2 and separator < len(tokens) - 1 and len(self.split(tokens, '=')) == 2):
+                self.refuse(offset, 'incomplete type alias')
+            header = tokens[2:separator]
+            if not self.binding_name(tokens[1][0]) or not (
+                    not header or (len(header) > 2 and header[0][0] == '['
+                                   and len(self.unwrap(header)) == len(header) - 2)):
+                self.refuse(tokens[1][1], 'unsupported type alias target')
+            return
+        if first in {'match', 'case', '_'}:
+            self.refuse(offset, first)
+        annotation = self.find(tokens, ':')
+        assignments = self.split(tokens, '=')
+        if annotation >= 0 and (len(assignments) == 1 or annotation < len(assignments[0])):
+            self.targets(tokens[:annotation])
+            return
+        if len(assignments) > 1:
+            for target in assignments[:-1]:
+                self.targets(target)
+            return
+        for operator in ('+=', '-=', '*=', '@=', '/=', '//=', '%=', '**=', '>>=', '<<=', '&=', '^=', '|='):
+            index = self.find(tokens, operator)
+            if index >= 0:
+                self.targets(tokens[:index])
+                return
+        if ((first in {'<string>', '<bytes>'} and all(text == first for text, _ in tokens))
+                or (len(tokens) == 1 and first == '...')):
+            return
+        self.refuse(offset, f'unsupported {first} statement')
+
+    def statement(self, tokens):
+        body = tokens
+        if tokens[0][0] == 'async':
+            body = tokens[1:]
+            if not body or body[0][0] not in {'def', 'for', 'with'}:
+                self.refuse(tokens[0][1], 'unsupported async statement')
+        kind, offset = body[0]
+        if kind in {'def', 'class'}:
+            if len(body) < 3 or not self.binding_name(body[1][0]):
+                self.refuse(offset, 'incomplete declaration')
+            colon = self.find(body, ':')
+            if colon < 0:
+                self.refuse(offset, 'missing suite')
+            if colon + 1 < len(body):
+                if kind == 'class':
+                    self.simple_list(body[colon + 1:])
+                return None
+            return kind == 'def'
+        if kind in {'if', 'elif', 'else', 'try', 'except', 'finally', 'while', 'for', 'with'}:
+            colon = self.find(body, ':')
+            if colon < 0:
+                self.refuse(offset, 'missing suite')
+            header = body[1:colon]
+            if kind == 'for':
+                separator = self.find(header, 'in')
+                if separator < 0:
+                    self.refuse(offset, 'missing for iterable')
+                self.targets(header[:separator])
+            if kind in {'with', 'except'}:
+                items = self.split(self.unwrap(header), ',') if kind == 'with' else [header]
+                for item in items:
+                    separator = self.find(item, 'as')
+                    if separator >= 0:
+                        self.targets(item[separator + 1:])
+            self.simple_list(body[colon + 1:])
+        elif tokens[0][0] != '@':
+            self.simple_list(tokens)
+        return None
+
+    def scan(self):
+        scopes = []
+        for tokens in self.lines():
+            offset = tokens[0][1]
+            start = max(self.source.rfind('\r', 0, offset), self.source.rfind('\n', 0, offset)) + 1
+            indent = 0
+            for char in self.source[start:offset]:
+                indent = indent + 8 - indent % 8 if char == '\t' else 0 if char == '\f' else indent + 1
+            while scopes and scopes[-1][0] >= indent:
+                scopes.pop()
+            if any(function for _, function in scopes):
+                continue
+            function = self.statement(tokens)
+            if function is not None:
+                scopes.append((indent, function))
+
+
+# Unknown AST classes fail closed, including new Python syntax.
+STUB_AST_NODES = frozenset('''Module FunctionDef AsyncFunctionDef ClassDef arguments arg
+Import ImportFrom alias AnnAssign Assign AugAssign Expr Constant Name Attribute Subscript
+Tuple List Set Dict Slice Starred Load Store Del keyword Call BinOp UnaryOp BoolOp Compare
+IfExp Lambda ListComp SetComp DictComp GeneratorExp comprehension Await Yield YieldFrom
+Add Sub Mult MatMult Div Mod Pow LShift RShift BitOr BitXor BitAnd FloorDiv Invert Not UAdd USub
+And Or Eq NotEq Lt LtE Gt GtE Is IsNot In NotIn
+Pass Break Continue Return Raise Assert Delete If For AsyncFor While With AsyncWith withitem
+Try TryStar ExceptHandler'''.split())
 
 
 class Lowering:
@@ -82,16 +337,39 @@ class Lowering:
             self.tree = ast.parse(self.source, filename=job['source_path'])
         except SyntaxError as error:
             raise ValueError(f'{job["source_path"]}:{(error.lineno or 1) + job.get("source_line", 0)}:{(error.offset or 1) + self.indents[(error.lineno or 1)-1]}: MONTY_SYNTAX {error.msg}') from error
-        if not job['name'].isidentifier() or keyword.iskeyword(job['name']):
+        except ValueError as error:
+            raise ValueError(f'{job["source_path"]}:1:1: MONTY_SYNTAX {error}. '
+                             'Use Python names whose NFKC spelling is not a keyword') from error
+        if any(not part.isidentifier() or keyword.iskeyword(part) for part in job['name'].split('.')):
             self.config_error('name', f'invalid module name: {job["name"]}. Use a Python identifier that is not a Python keyword')
-        if not job['inline'] and job['name'] in SANDBOX_MODULE_NAMES:
+        normalized = unicodedata.normalize('NFKC', job['name'])
+        if normalized != job['name']:
+            self.config_error('name', f'module name normalizes to {normalized!r}. Use that spelling in the configuration')
+        if not job['name'].isascii():
+            self.config_error('name', 'runtime stub scanner requires ASCII module names. Rename the Python module')
+        if not job['inline'] and any(part in SANDBOX_MODULE_NAMES for part in job['name'].split('.')):
             self.config_error('name', f'invalid module name: {job["name"]}. Choose a name not provided by the sandbox')
-        if not re.fullmatch(r'[a-zA-Z][a-zA-Z0-9_]*', job['name']) or camel(job['name']) in KEYWORDS:
-            self.config_error('name', 'invalid module name: ' + job['name'] + '; use an ASCII identifier whose camelCase form is not a Dart keyword')
+        if not job['inline'] and '__all__' in job['name'].split('.')[1:]:
+            self.config_error('name', 'invalid module name: __all__ is reserved for module exports. Rename that path segment')
         for node in ast.walk(self.tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 if not node.name.isidentifier() or keyword.iskeyword(node.name):
                     self.error(node, f'invalid function name: {node.name}. Use a Python identifier that is not a Python keyword')
+                if not job['inline'] and node.name == '__all__':
+                    self.error(node, '__all__ is reserved for module exports. Rename the function or use inline registration')
+                if job['inline'] and node.name in INLINE_BUILTIN_NAMES:
+                    self.error(node, f'inline function {node.name} shadows a Python builtin. Use module registration or rename the function')
+            spelling = (node.name if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) else
+                        node.arg if isinstance(node, ast.arg) else None)
+            if spelling is not None and not spelling.isascii():
+                self.error(node, f'runtime stub scanner requires ASCII identifiers: {spelling}. '
+                           'Rename the Python identifier. Dart aliases do not change Python spelling')
+            if isinstance(node, ast.alias):
+                binding = node.asname or node.name.split('.')[0]
+                if not node.name.isascii() or not binding.isascii():
+                    self.error(node, 'runtime stub scanner requires ASCII import names. Rename the Python import')
+                if not binding.isidentifier() or keyword.iskeyword(binding):
+                    self.error(node, f'invalid import binding: {binding}. Rename the import alias')
             if isinstance(node, ast.arg):
                 if not node.arg.isidentifier() or keyword.iskeyword(node.arg):
                     self.error(node, f'invalid parameter name: {node.arg}. Use a Python identifier that is not a Python keyword')
@@ -99,7 +377,6 @@ class Lowering:
         self.members = {}
         self.recipe_members = {}
         self.member_origins = {}
-        self.union_types = {}
         self.imports = {}
         self.module_imports = {}
         self.aliases = {}
@@ -114,9 +391,15 @@ class Lowering:
         for node in self.tree.body:
             if isinstance(node, ast.AnnAssign):
                 if not self.is_type_alias(node):
-                    self.error(node, 'top-level annotated values are unsupported. Remove the value from the contract or declare a type alias with TypeAlias')
+                    self.error(node, 'top-level annotated values are unsupported. Remove the value and use hand-written declarations, or declare a type alias with TypeAlias')
                 if node.value is None:
                     self.error(node, 'type alias requires a value. Use Name: TypeAlias = T')
+                if node.target.id in {'type', 'match', 'case', '_'}:
+                    self.error(node, f'runtime stub scanner cannot classify type alias {node.target.id}. Rename the Python alias')
+                if not node.target.id.isascii():
+                    self.error(node, 'runtime stub scanner requires ASCII type alias names. Rename the Python alias')
+                if keyword.iskeyword(node.target.id):
+                    self.error(node, 'type alias name is a Python keyword. Rename the alias')
                 self.aliases[node.target.id] = node.value
         self.codecs = job.get('codecs', {})
         for annotation, policy in self.codecs.items():
@@ -127,7 +410,6 @@ class Lowering:
             if any(word in policy['type'] for word in ('Future', 'Object', 'dynamic', 'void')):
                 self.config_error('codecs', 'codec must expose a synchronous concrete Dart type')
         self.context = ''
-        self.class_exposures = {}
         integers = job.get('integers', 'BigInt')
         self.integer_policies = integers if isinstance(integers, dict) else {}
         self.ints = self.integer_policies.get('default', 'int') if isinstance(integers, dict) else integers
@@ -137,15 +419,44 @@ class Lowering:
         for key in job:
             if key not in allowed:
                 self.config_error(key, f'forbidden signature override or unknown option: {key}')
+        self.validate_stub_ast(self.tree)
 
-    def error(self, node, message):
+    def validate_stub_ast(self, node, location=None):
+        location = node if hasattr(node, 'lineno') else location or self.tree
+        construct = type(node).__name__
+        if construct == 'TypeAlias':
+            self.error(location, 'type statements require explicit TypeAlias annotations. Use Name: TypeAlias = T without type parameters')
+        if construct not in STUB_AST_NODES:
+            self.error(location, f'runtime stub scanner cannot accept {construct}. '
+                       'Use plain literals and declarations without interpolation, assignment expressions or dynamic bindings')
+        names = []
+        if isinstance(node, ast.Name):
+            names.append(node.id)
+        if isinstance(node, ast.Attribute):
+            names.append(node.attr)
+        if isinstance(node, ast.ClassDef):
+            names.append(node.name)
+        if isinstance(node, ast.keyword) and node.arg is not None:
+            names.append(node.arg)
+        if isinstance(node, ast.ExceptHandler) and node.name is not None:
+            names.append(node.name)
+        if isinstance(node, ast.ImportFrom) and node.module is not None:
+            names.append(node.module)
+        for name in names:
+            if not name.isascii():
+                self.error(location, f'runtime stub scanner requires ASCII identifiers in {construct}: {name}. '
+                           'Rename the Python identifier or import module')
+        for child in ast.iter_child_nodes(node):
+            self.validate_stub_ast(child, location)
+
+    def error(self, node, message, error_type=ValueError):
         line = getattr(node, 'lineno', 1)
         offset = getattr(node, 'col_offset', 0)
         text = self.source.splitlines()[line-1] if self.source.splitlines() else ''
         prefix = text.encode('utf-8')[:offset].decode('utf-8')
         column = len(prefix.encode('utf-16-le')) // 2 + 1 + (self.indents[line-1] if self.indents else 0) + (self.job.get('source_column', 0) if line == 1 else 0)
         code = 'MONTY_NAME_COLLISION' if 'collision' in message else ('MONTY_AMBIGUOUS_OVERLOAD' if message.startswith('ambiguous overload') else ('MONTY_SIGNATURE_OVERRIDE' if 'signature override' in message else 'MONTY_UNSUPPORTED_SOURCE'))
-        raise ValueError(f'{self.job["source_path"]}:{line + self.job.get("source_line", 0)}:{column}: {code} {message}')
+        raise error_type(f'{self.job["source_path"]}:{line + self.job.get("source_line", 0)}:{column}: {code} {message}')
 
     def config_error(self, key, message):
         location = self.job.get('option_locations', {}).get(key)
@@ -187,9 +498,6 @@ class Lowering:
             if alias in names and (unique or names[alias] != raw):
                 self.error(node, f'Dart name collision: {raw} and {names[alias]}; choose distinct aliases')
             names[alias] = raw
-        if not exact and raw in self.job.get('aliases', {}):
-            field = 'alias' + ''.join(c if c.isascii() and c.isalnum() else 'U' + format(ord(c), '04x') for c in title(raw))
-            self.member(field, 'DartAlias', ('alias', raw))
         return alias
 
     def checked_output(self, output):
@@ -230,128 +538,6 @@ class Lowering:
                         return node.value
         return annotation
 
-    def integer_policy(self):
-        typ = self.integer_policies.get(self.context, self.ints)
-        name = camel(self.context.replace('.', '_')) + 'Integer' if self.context in self.integer_policies else 'integer'
-        return typ, self.member(name, f'BindingCodec<{typ}>', ('integer', self.context if self.context in self.integer_policies else 'default'))
-
-    def lower(self, annotation):
-        if annotation is None:
-            self.error(self.tree, 'missing annotation')
-        annotation = self.resolve(annotation)
-        text = ast.unparse(annotation)
-        if isinstance(annotation, ast.Subscript) and ast.unparse(annotation.value) in ('Union', 'Optional'):
-            arms = list(annotation.slice.elts) if isinstance(annotation.slice, ast.Tuple) else [annotation.slice]
-            if ast.unparse(annotation.value) == 'Optional': arms.append(ast.Constant(value=None))
-            expression = arms[0]
-            for arm in arms[1:]: expression = ast.BinOp(left=expression, op=ast.BitOr(), right=arm)
-            return self.lower(ast.copy_location(expression, annotation))
-        if isinstance(annotation, ast.Subscript) and ast.unparse(annotation.value) == 'Literal':
-            values = list(annotation.slice.elts) if isinstance(annotation.slice, ast.Tuple) else [annotation.slice]
-            literals = [ast.literal_eval(value) for value in values]
-            if not literals or any(type(value) is not type(literals[0]) for value in literals):
-                self.error(annotation, 'Literal requires one scalar type')
-            intrinsic = {str: 'str', int: 'int', bool: 'bool'}.get(type(literals[0]))
-            if intrinsic is None: self.error(annotation, 'unsupported Literal value')
-            typ, decode = self.lower(ast.copy_location(ast.Name(id=intrinsic), annotation))
-            allowed = ', '.join(quote(v) if isinstance(v, str) else str(v).lower() for v in literals)
-            return typ, lambda value: f"checkedLiteral({decode(value)}, const {{{allowed}}})"
-        if text == 'tuple':
-            return 'MontyTuple', lambda value: f"switch ({value}) {{ final MontyTuple tuple => tuple, _ => bindingError('expected tuple') }}"
-        if text == 'dict':
-            annotation = ast.copy_location(ast.Subscript(value=ast.Name(id='dict'), slice=ast.Tuple(elts=[ast.Name(id='str'), ast.Name(id='Any')])), annotation)
-            text = ast.unparse(annotation)
-        if text in self.codecs:
-            policy = self.codecs[text]
-            typ = policy['type']
-            member = self.member(policy['member'], f'BindingCodec<{typ}>')
-            self.nominal_name(annotation)
-            return typ, lambda value: f'{member}.decode({value})'
-        if text == 'int':
-            typ, member = self.integer_policy()
-            return typ, lambda value: f'{member}.decode({value})'
-        if text == 'float':
-            return 'double', lambda value: f"switch ({value}) {{ MontyFloat(:final value) => value, MontyInt(:final value) => value.toDouble(), MontyBool(:final value) => value ? 1.0 : 0.0, MontyBigInt(:final value) when value.toDouble().isFinite => value.toDouble(), MontyBigInt() => bindingError('integer too large to convert to float'), _ => bindingError('expected float, got ${{pythonType({value})}}') }}"
-        if text in ('str', 'bool', 'float', 'bytes', 'None', 'Any', 'object'):
-            typ, pattern = {'str': ('String', 'MontyString'), 'bool': ('bool', 'MontyBool'), 'float': ('double', 'MontyFloat'), 'bytes': ('List<int>', 'MontyBytes'), 'None': ('MontyNone', None), 'Any': ('MontyValue', None), 'object': ('MontyValue', None)}[text]
-            if text in ('Any', 'object'):
-                return typ, lambda value: value
-            if text == 'None':
-                return typ, lambda value: f"switch ({value}) {{ final MontyNone none => none, _ => bindingError('expected None') }}"
-            return typ, lambda value: f"switch ({value}) {{ {pattern}(:final value) => value, _ => bindingError('expected {text}, got ${{pythonType({value})}}') }}"
-        if isinstance(annotation, ast.BinOp) and isinstance(annotation.op, ast.BitOr):
-            if ast.unparse(annotation.right) == 'None':
-                typ, decode = self.lower(annotation.left)
-                return typ + '?', lambda value: f'{value} is MontyNone ? null : {decode(value)}'
-            left_type, left = self.lower(annotation.left)
-            right_type, right = self.lower(annotation.right)
-            union = self.union_types.setdefault(text, ('_$' + title(self.job['name']) + 'Union' + str(len(self.union_types)), left_type, right_type))[0]
-            return union, lambda value: f"switch (tryBind(() => {left(value)})) {{ final value? => {union}Left(value), null => switch (tryBind(() => {right(value)})) {{ final value? => {union}Right(value), null => bindingError('expected {text}') }} }}"
-        if isinstance(annotation, ast.Subscript):
-            base = ast.unparse(annotation.value)
-            if base == 'list':
-                typ, decode = self.lower(annotation.slice)
-                return f'List<{typ}>', lambda value: f"switch ({value}) {{ MontyList(:final items) => items.map((item) => {decode('item')}).toList(), _ => bindingError('expected list') }}"
-            if base in ('dict', 'Mapping') and isinstance(annotation.slice, ast.Tuple):
-                key, val = annotation.slice.elts
-                if ast.unparse(key) != 'str':
-                    self.error(annotation, 'only string mapping keys are supported')
-                typ, decode = self.lower(val)
-                return f'Map<String, {typ}>', lambda value: f"switch ({value}) {{ MontyDict(:final pairs) => {{ for (final (key, item) in pairs) switch (key) {{ MontyString(:final value) => value, _ => bindingError('expected str key') }}: {decode('item')} }}, _ => bindingError('expected mapping') }}"
-        self.error(annotation, f'cannot lower annotation {text}. Supply a typed codec')
-
-    def encode(self, annotation, value):
-        annotation = self.resolve(annotation)
-        text = ast.unparse(annotation)
-        if isinstance(annotation, ast.Subscript) and ast.unparse(annotation.value) in ('Union', 'Optional'):
-            arms = list(annotation.slice.elts) if isinstance(annotation.slice, ast.Tuple) else [annotation.slice]
-            if ast.unparse(annotation.value) == 'Optional': arms.append(ast.Constant(value=None))
-            expression = arms[0]
-            for arm in arms[1:]: expression = ast.BinOp(left=expression, op=ast.BitOr(), right=arm)
-            return self.encode(ast.copy_location(expression, annotation), value)
-        if isinstance(annotation, ast.Subscript) and ast.unparse(annotation.value) == 'Literal':
-            _, decode = self.lower(annotation)
-            return f'MontyValue.fromDart({decode("MontyValue.fromDart(" + value + ")")})'
-        if text == 'tuple': return value
-        if text == 'dict':
-            annotation = ast.copy_location(ast.Subscript(value=ast.Name(id='dict'), slice=ast.Tuple(elts=[ast.Name(id='str'), ast.Name(id='Any')])), annotation)
-        if isinstance(annotation, ast.BinOp) and ast.unparse(annotation.right) != 'None':
-            union, _ = self.lower(annotation)
-            left = self.encode(annotation.left, 'value')
-            right = self.encode(annotation.right, 'value')
-            return f'switch ({value}) {{ {union}Left(:final value) => {left}, {union}Right(:final value) => {right} }}'
-        if text in self.codecs:
-            member = self.member(self.codecs[text]['member'], f'BindingCodec<{self.codecs[text]["type"]}>')
-            return f'{member}.encode({value})'
-        if text == 'bytes':
-            return f'MontyBytes({value})'
-        if text == 'int':
-            _, member = self.integer_policy()
-            return f'{member}.encode({value})'
-        if text in ('Any', 'object', 'None'):
-            return value
-        if isinstance(annotation, ast.BinOp) and ast.unparse(annotation.right) == 'None':
-            return f'encodeNullable({value}, (value) => {self.encode(annotation.left, "value")})'
-        if isinstance(annotation, ast.Subscript):
-            if ast.unparse(annotation.value) == 'list':
-                return f'MontyList(({value}).map((item) => {self.encode(annotation.slice, "item")}).toList())'
-            if ast.unparse(annotation.value) in ('dict', 'Mapping'):
-                val = annotation.slice.elts[1]
-                return f'MontyDict([for (final entry in ({value}).entries) (MontyString(entry.key), {self.encode(val, "entry.value")})])'
-        return f'MontyValue.fromDart({value})'
-
-    def default(self, node, key):
-        if node is None:
-            return f'bindingError({quote(key + ": missing required argument")})'
-        value = ast.literal_eval(node)
-        if value is Ellipsis or isinstance(value, (list, dict, set)):
-            return self.member(camel(key.replace('.', '_')) + 'Default', 'MontyValue Function()', ('default', key)) + '()'
-        if value is None: return 'const MontyNone()'
-        if isinstance(value, bool): return f'const MontyBool({str(value).lower()})'
-        if isinstance(value, int): return f'const MontyInt({value})'
-        if isinstance(value, str): return f'const MontyString({quote(value)})'
-        self.error(node, 'unsupported default recipe')
-
     def descriptor(self, annotation, *, exact=False):
         """Build recursive descriptors with canonical runtime representations."""
         if annotation is None:
@@ -368,13 +554,9 @@ class Lowering:
                               uses_supplement=any(arm.uses_supplement for arm in arms))
         text = ast.unparse(annotation)
         if text in self.codecs:
-            policy = self.codecs[text]
-            typ = policy['type']
-            codec = self.member(policy['member'], f'HostCodec<{typ}, MontyValue>', ('codec', text), recipe=True)
             name = self.nominal_name(annotation)
-            return Descriptor(typ, (f'HostTypes.nominal<{typ}, MontyValue>({quote(name)}, payload: HostTypes.any, '
-                                    f'codec: {codec}, codecId: {quote(name)}, codecVersion: 1)'),
-                              uses_supplement=True)
+            self.error(annotation, f'nominal codec {name} cannot resolve declared hints on dart_monty 8d5e6de25. '
+                       'Replace this annotation with supported scalar or container types and remove its codec')
         if shape == 'nullable':
             while self.type_parts(children[0])[0] == 'nullable':
                 children = self.type_parts(children[0])[1]
@@ -452,11 +634,14 @@ class Lowering:
             self.error(annotation, 'nominal name must contain Python identifiers. Use a qualified class name')
         return text
 
-    def validate_type_constraints(self, annotation):
+    def validate_type_constraints(self, annotation, *, parameter=False):
         """Reject ADR-incompatible shapes even when another type defers routing."""
         if annotation is None:
             return
         annotation = self.resolve(annotation)
+        shape, children = self.type_parts(annotation)
+        if shape == 'nullable' and self.type_parts(children[0])[0] == 'None':
+            self.error(annotation, 'None-only unions cannot supply declared hints. Use None instead')
         if isinstance(annotation, ast.Subscript):
             name = ast.unparse(self.resolve(annotation.value)).removeprefix('typing.')
             if name in ('Union', 'Optional'):
@@ -469,6 +654,9 @@ class Lowering:
                     self.validate_type_constraints(arm)
                 return
         shape, children = self.type_parts(annotation)
+        if shape == 'HostOptional' and not parameter:
+            self.error(annotation, 'HostOptional[T] requires a whole non-variadic parameter annotation. '
+                       'Use T | None for nullable returns or container elements')
         if shape == 'tuple':
             if not isinstance(annotation, ast.Subscript):
                 self.error(annotation, 'bare tuple requires fixed elements. Use tuple[()] or tuple[int, str]')
@@ -485,6 +673,10 @@ class Lowering:
                            'Use Literal[1, 2] or Literal["a", "b"] with one base type')
             if not values or type(values[0]) not in (str, int, bool, float, bytes, type(None)):
                 self.error(annotation, 'Literal requires a nonempty set of scalar values')
+            if type(values[0]) is int and any(abs(value) >= 10 ** 4300 for value in values):
+                self.error(annotation, 'Literal integers exceed 4300 decimal digits. Use int instead')
+            if any(isinstance(value, float) and math.isnan(value) for value in values):
+                self.error(annotation, 'NaN literals are unsupported by the runtime. Use float instead')
             return
         for child in children:
             self.validate_type_constraints(child)
@@ -493,27 +685,42 @@ class Lowering:
         """Select complete jobs within the recursive runtime function surface."""
         functions = []
         names = set()
+        annotations = [node.annotation for node in ast.walk(self.tree) if isinstance(node, ast.arg)]
+        annotations += [node.returns for node in self.tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+        annotations += list(self.aliases.values())
+        referenced = {node.id for annotation in annotations if annotation is not None
+                      for node in ast.walk(annotation) if isinstance(node, ast.Name)}
         for node in self.tree.body:
+            if isinstance(node, ast.ImportFrom) and node.module not in ('typing', 'typing_extensions', 'collections.abc'):
+                if any((name.asname or name.name) not in referenced for name in node.names):
+                    self.error(node, 'ImportFrom re-exports require hand-written declarations')
             if isinstance(node, (ast.Import, ast.ImportFrom)):
                 continue
             if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
                 continue
-            if isinstance(node, ast.ClassDef) and node.name in self.codecs:
-                continue
+            if isinstance(node, ast.ClassDef):
+                self.error(node, 'classes require hand-written declarations; configure nominal codecs without a class body')
             if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id in self.aliases:
                 continue
+            if isinstance(node, getattr(ast, 'TypeAlias', ())):
+                self.error(node, 'type statements require explicit TypeAlias annotations. Use Name: TypeAlias = T without type parameters')
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                return None
-            if node.name.startswith('_'):
-                continue
+                self.error(node, 'unsupported module statement. Use hand-written declarations')
+            if isinstance(node, ast.AsyncFunctionDef):
+                self.error(node, 'async declarations require bindAsync and HostRecovery, absent from the dart_monty public API. '
+                           'Use a synchronous def until the runtime exports both names')
             if node.name in names or node.decorator_list:
-                return None
+                self.error(node, 'decorators and @overload require hand-written declarations')
             names.add(node.name)
+            parameter_names = set()
             for arg, _, _ in self.scalar_parameters(node):
+                if arg.arg in parameter_names:
+                    self.error(arg, f'duplicate parameter name: {arg.arg}. Use distinct Python parameter names')
+                parameter_names.add(arg.arg)
                 if not self.is_scalar_annotation(arg.annotation):
-                    return None
+                    self.error(arg, 'unsupported parameter type. Use hand-written declarations or configure a nominal codec')
             if not self.is_scalar_annotation(node.returns):
-                return None
+                self.error(node, 'unsupported return type. Use hand-written declarations or configure a nominal codec')
             functions.append(node)
         # Capability restrictions need the later registration adapter.
         if self.job.get('capabilities'):
@@ -627,15 +834,53 @@ class Lowering:
         if shape in ('list', 'set'):
             for item in value:
                 self.validate_default(node, item, children[0], typ)
+            if shape == 'set':
+                self.validate_default_uniqueness(node, value, children[0], 'set element')
         elif shape == 'dict':
             for key, item in value.items():
                 self.validate_default(node, key, children[0], typ)
                 self.validate_default(node, item, children[1], typ)
+            self.validate_default_uniqueness(node, value, children[0], 'dict key')
         elif shape == 'tuple':
             if len(value) != len(children):
                 self.error(node, f'default does not match {typ}; use a compatible literal or change the parameter annotation')
             for item, child in zip(value, children):
                 self.validate_default(node, item, child, typ)
+
+    def encoded_default_key(self, node, value, annotation):
+        """Mirror Monty numeric equality and recursive tuple encoding for literal keys."""
+        shape, children = self.type_parts(annotation)
+        if shape == 'nullable':
+            return ('NoneType', None) if value is None else self.encoded_default_key(node, value, children[0])
+        if shape == 'union':
+            _, child = self.union_default_arm(node, value, children)
+            return self.encoded_default_key(node, value, child)
+        if shape == 'Literal':
+            shape = {type(None): 'None', bool: 'bool', int: 'int', float: 'float',
+                     str: 'str', bytes: 'bytes'}[type(value)]
+        if shape == 'float':
+            value = float(value)
+        elif shape == 'int':
+            value = int(value)
+        if type(value) is tuple:
+            return ('tuple', tuple(self.encoded_default_key(
+                node, item, ast.Name(id='Any') if shape == 'Any' else children[index])
+                for index, item in enumerate(value)))
+        if type(value) in (bool, int, float):
+            return ('number', value)
+        return (type(value).__name__, value)
+
+    def validate_default_uniqueness(self, node, values, annotation, kind):
+        """Reject distinct Python keys that merge after descriptor conversion."""
+        seen = {}
+        for value in sorted(values, key=repr) if type(values) is set else values:
+            encoded = self.encoded_default_key(node, value, annotation)
+            if encoded in seen:
+                self.error(node, f'default {kind}s {seen[encoded]!r} and {value!r} '
+                           'collide after runtime conversion. Use distinct converted values '
+                           'or preserve integer keys with Any or int using the BigInt policy',
+                           error_type=_DefaultCollisionError)
+            seen[encoded] = value
 
     def union_default_arm(self, node, value, children):
         """Prefer exact Python kinds, then validate arms in declaration order."""
@@ -649,12 +894,18 @@ class Lowering:
                              float: 'float', str: 'str', bytes: 'bytes',
                              list: 'list', set: 'set', dict: 'dict', tuple: 'tuple'}.get(type(value))
         ordered = sorted(enumerate(children), key=lambda item: not exact_kind(item[1]))
+        collision = None
         for index, child in ordered:
             try:
                 self.validate_default(node, value, child, self.descriptor(child).typ)
+            except _DefaultCollisionError as error:
+                collision = collision or error
+                continue
             except ValueError:
                 continue
             return index, child
+        if collision is not None:
+            raise collision
         self.error(node, 'union default matches no arm. Use a compatible literal or a typed recipe with = ...')
 
     def validate_numeric_default(self, node, value, typ):
@@ -669,10 +920,33 @@ class Lowering:
 
     def default_uses_supplement(self, value, typ):
         """Identify recipe defaults from Python values and their Dart representation."""
-        def needs_recipe(item):
-            return item is Ellipsis or isinstance(item, (list, dict, set)) or (
-                isinstance(item, tuple) and any(needs_recipe(child) for child in item))
-        return needs_recipe(value) or isinstance(value, tuple) and typ != 'MontyValue'
+        return value is Ellipsis
+
+    def literal_expression(self, node, value, annotation):
+        """Render a literal in its descriptor's canonical Dart representation."""
+        shape, children = self.type_parts(annotation)
+        typ = self.descriptor(annotation).typ
+        if shape == 'nullable':
+            return 'null' if value is None else self.literal_expression(node, value, children[0])
+        if shape == 'Any':
+            return self.tagged_default(node, value)
+        if shape == 'union':
+            index, child = self.union_default_arm(node, value, children)
+            return f'HostUnion({index}, {self.literal_expression(node, value, child)})'
+        if shape in ('list', 'set', 'tuple'):
+            values = sorted(value, key=repr) if shape == 'set' else value
+            elements = [self.literal_expression(node, item, children[index] if shape == 'tuple' else children[0])
+                        for index, item in enumerate(values)]
+            generic = 'Object?' if shape == 'tuple' else self.descriptor(children[0]).typ
+            left, right = ('{', '}') if shape == 'set' else ('[', ']')
+            return f'<{generic}>' + left + ', '.join(elements) + right
+        if shape == 'dict':
+            entries = [self.literal_expression(node, key, children[0]) + ': ' +
+                       self.literal_expression(node, item, children[1]) for key, item in value.items()]
+            generic = ', '.join(self.descriptor(child).typ for child in children)
+            return f'<{generic}>{{' + ', '.join(entries) + '}'
+        literal = ast.copy_location(ast.Constant(value=value), node)
+        return self.scalar_default(literal, typ, annotation).split('.value(', 1)[1][:-1]
 
     def scalar_default(self, node, typ, annotation=None):
         """Keep recipe identity in typed supplements and literals in declaration data."""
@@ -692,6 +966,10 @@ class Lowering:
             self.validate_default(node, value, annotation, typ)
         if value is None and typ.endswith('?'):
             return f'HostDefault<{typ}>.value(null)'
+        if isinstance(value, (list, dict, set, tuple)):
+            expression = self.literal_expression(node, value, annotation)
+            return (f'HostDefault<{typ}>.recipe(id: {quote(self.context)}, version: 1, '
+                    f'create: () => {expression})')
         if typ.endswith('?') and value is not Ellipsis and not isinstance(value, (list, dict, set, tuple)):
             inner = self.scalar_default(node, typ[:-1], self.type_parts(annotation)[1][0])
             return f'HostDefault<{typ}>.value(' + inner.split('.value(', 1)[1]
@@ -738,6 +1016,8 @@ class Lowering:
         return repr(value)
 
     def tagged_default(self, node, value):
+        if value is Ellipsis:
+            return 'const MontyEllipsis()'
         if value is None:
             return 'const MontyNone()'
         if type(value) is bool:
@@ -754,69 +1034,58 @@ class Lowering:
             return 'MontyBytes([' + ', '.join(map(str, value)) + '])'
         if type(value) is tuple:
             return 'MontyTuple([' + ', '.join(self.tagged_default(node, item) for item in value) + '])'
+        if type(value) in (list, set):
+            kind = 'MontyList' if type(value) is list else 'MontySet'
+            values = sorted(value, key=repr) if type(value) is set else value
+            return kind + '([' + ', '.join(self.tagged_default(node, item) for item in values) + '])'
+        if type(value) is dict:
+            return 'MontyDict([' + ', '.join('(' + self.tagged_default(node, key) + ', ' +
+                self.tagged_default(node, item) + ')' for key, item in value.items()) + '])'
         self.error(node, 'unsupported tagged default')
 
     def emit_scalar_registration(self, entries, base, module_name, module_docs):
-        """Keep the pending H5 registration boundary in one emitter method."""
+        """Bind typed handlers through the public checkout registration surface."""
         job = self.job
-        factory = '_$' + job['name'] + ('Functions' if job['inline'] else 'Module')
-        lines = [f'abstract interface class {base} {{',
-                 '  String get name;', '  String? get docs;',
-                 '  HostCallableShape get shape;', '}']
-        for entry in entries:
-            method, args, result, declaration = entry['callback']
-            signature_type = f'HostSignature<{entry["product"]}, {entry["result"]}>'
-            if entry['has_recipe']:
-                constructor = f'  {declaration[1]}(this.callback, _${title(job["name"])}Supplement supplement) : signature = {entry["signature"]}(supplement);'
-                shape = f'HostCallableShape(parameters: signature.shape.parameters, result: signature.shape.result, isAsync: {str(entry["is_async"]).lower()})'
-                signature_member = f'  final {signature_type} signature;'
-                shape_member = f'  late final HostCallableShape shape = {shape};'
-            else:
-                constructor = f'  const {declaration[1]}(this.callback);'
-                shape = entry['shape']
-                signature_member = f'  {signature_type} get signature => {entry["signature"]};'
-                shape_member = f'  HostCallableShape get shape => {shape};'
-            lines += [f'final class {declaration[1]} implements {base} {{',
-                      constructor,
-                      '  @override', f'  String get name => {quote(declaration[0])};',
-                      '  @override', f'  String? get docs => {entry["docs"]};',
-                      '  @override', shape_member,
-                      f'  final {result} Function({args} args) callback;',
-                      f'  {result} call({args} args) => callback(args);',
-                      signature_member,
-                      f'  {args} arguments({entry["product"]} value) => {args}({entry["unpack"]});', '}']
-        if not job['inline']:
-            module = '_$' + title(module_name) + 'ModuleDeclarations'
-            lines += [f'final class {module} {{', f'  const {module}(this.functions);',
-                      f'  String get name => {quote(module_name)};',
-                      f'  String? get docs => {quote(module_docs) if module_docs else "null"};',
-                      f'  final Map<String, {base}> functions;', '}']
-        return_type = f'Map<String, {base}>' if job['inline'] else module
-        lines.append(f'{return_type} {factory}(' + ('{' if entries else ') {'))
+        stem = base.removesuffix('Declaration')
+        factory_name = self.identifier(job.get('aliases', {}).get(job['name'], job['name'].replace('.', '_')), self.tree, exact=True, generated=True)
+        factory = '_$' + factory_name + ('Functions' if job['inline'] else 'Module')
+        return_type = 'HostBindings' if job['inline'] else 'ExternalModule'
+        lines = [f'{return_type} {factory}(' + ('{' if entries else ') {')]
         if any(entry['has_recipe'] for entry in entries):
-            lines.append(f'  required _${title(job["name"])}Supplement supplement,')
+            lines.append(f'  required {stem}Supplement supplement,')
         for entry in entries:
             method, args, result, declaration = entry['callback']
-            lines.append(f'  required {result} Function({args} args) {entry["parameter"]},')
+            lines.append(f'  required {result} Function(HostCall call, {args} args) {entry["parameter"]},')
         if entries:
             lines.append('}) {')
-        lines.append('  return ' + ('' if job['inline'] else module + '(') + 'Map.unmodifiable({')
+        if job['inline']:
+            lines.append('  return HostBindings(functions: [')
+        else:
+            parts = module_name.split('.')
+            parents = ''.join(f'ExternalModule.declared({quote(".".join(parts[:index]))}, ' +
+                              (f'all: [{quote(parts[index])}], ' if parts[index].startswith('_') else '') + 'modules: ['
+                              for index in range(1, len(parts)))
+            lines.append(f'  return {parents}ExternalModule.declared({quote(module_name)},')
+            if any(entry['callback'][3][0].startswith('_') for entry in entries):
+                lines.append('    all: [' + ', '.join(quote(entry['callback'][3][0]) for entry in entries) + '],')
+            lines.append(f'    docstring: {quote(module_docs) if module_docs else "null"}, functions: [')
         for entry in entries:
             method, args, result, declaration = entry['callback']
-            suffix = ', supplement' if entry['has_recipe'] else ''
-            lines.append(f'    {quote(declaration[0])}: {declaration[1]}({entry["parameter"]}{suffix}),')
-        lines += ['  });' if job['inline'] else '  }));', '}']
+            signature = entry['signature'] + ('(supplement)' if entry['has_recipe'] else '')
+            lines.append(f'    {signature}.bindSync({quote(declaration[0])},')
+            lines.append(f'      (call, value) => {entry["parameter"]}(call, {args}({entry["unpack"]})), docstring: {entry["docs"]}),')
+        lines += ['  ])' + ('])' * (len(module_name.split('.')) - 1) if not job['inline'] else '') + ';', '}']
         if job['form'] == 'class':
-            lines.append(f'abstract interface class _${title(job["name"])}Host {{')
+            lines.append(f'abstract interface class {stem}Host {{')
             for entry in entries:
                 method, args, result, declaration = entry['callback']
-                lines.append(f'  {result} {method}({args} args);')
+                lines.append(f'  {result} {method}(HostCall call, {args} args);')
             lines.append('}')
         return lines
 
     def emit_scalars(self, functions):
         """Emit handler-free shapes and typed callbacks without raw registration."""
-        mod = title(self.identifier(camel(self.job['name']), self.tree, stem=True, exact=True))
+        mod = title(self.identifier(self.job['name'].replace('.', '_'), self.tree, stem=True))
         base = '_$' + mod + 'Declaration'
         lines = []
         entries = []
@@ -884,23 +1153,15 @@ class Lowering:
             signature_head = f'HostSignature<{product}, {result}> {signature}({supplement} supplement) =>' if has_recipe else f'final {signature} ='
             lines += [f'{signature_head} {builder}.returns({descriptor});']
             if has_recipe:
-                lines += [f'HostCallableShape {shape}({supplement} supplement) {{',
-                          f'  final signature = {signature}(supplement);',
-                          '  return HostCallableShape(',
-                          '    parameters: signature.shape.parameters,',
-                          '    result: signature.shape.result,',
-                          f'    isAsync: {str(is_async).lower()},', '  );', '}']
+                lines.append(f'HostCallableShape {shape}({supplement} supplement) => {signature}(supplement).shape;')
             else:
-                lines += [f'final {shape} = HostCallableShape(',
-                          f'  parameters: {signature}.shape.parameters,',
-                          f'  result: {signature}.shape.result,',
-                          f'  isAsync: {str(is_async).lower()},', ');']
+                lines.append(f'final {shape} = {signature}.shape;')
             entries.append(dict(callback=(method, args_class, callback_result, (fn.name, declaration)),
                                 parameter=self.identifier(fn.name, fn, scope='factory', dollar=True),
                                 signature=signature, product=product, result=result,
                                 unpack=', '.join(values), shape=shape, parameters=descriptors,
                                 has_recipe=has_recipe, is_async=is_async, docs=quote(docs) if docs else 'null'))
-        recipe_members = self.recipe_members
+        recipe_members = self.members
         if recipe_members:
             supplement = '_$' + mod + 'Supplement'
             lines += [f'final class {supplement} {{',
@@ -908,379 +1169,82 @@ class Lowering:
             lines += [f'  final {typ} {name};' for name, typ in recipe_members.items()]
             lines.append('}')
         lines += self.emit_scalar_registration(entries, base, self.job['name'], ast.get_docstring(self.tree))
-        return self.checked_output('\n'.join(lines))
+        return self.checked_output('// ignore_for_file: unused_element\n' + '\n'.join(lines))
+
+    def annotation_names(self, annotation):
+        """Collect source and runtime annotation references after alias expansion."""
+        resolved = self.resolve(annotation)
+        shape, children = self.type_parts(resolved)
+        names = set()
+        if shape == 'Literal':
+            names.add('Literal')
+            for child in children:
+                value = ast.literal_eval(child)
+                if isinstance(value, float) and not math.isfinite(value):
+                    names.add('float')
+                if value is None:
+                    names.add('None')
+                if isinstance(value, bool):
+                    names.add('True' if value else 'False')
+        else:
+            if shape == 'nullable':
+                names.add('None')
+            elif shape not in ('union', 'HostOptional'):
+                names.add(shape)
+            for child in children:
+                names.update(self.annotation_names(child))
+        # Source stubs retain typing spellings that runtime descriptors normalize.
+        if isinstance(resolved, ast.Subscript):
+            root = resolved.value
+            while isinstance(root, ast.Attribute):
+                root = root.value
+            if isinstance(root, ast.Name):
+                names.add(root.id)
+        elif isinstance(resolved, ast.Name):
+            names.add(resolved.id)
+        return names
 
     def emit(self):
         for node in ast.walk(self.tree):
-            if isinstance(node, ast.arg):
-                self.validate_type_constraints(node.annotation)
-            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for arg, _, kind in self.scalar_parameters(node):
+                    self.validate_type_constraints(arg.annotation, parameter=kind not in ('varArgs', 'varKeywords'))
                 self.validate_type_constraints(node.returns)
         scalar_functions = self.scalar_functions()
         self.context = ''
         if scalar_functions is not None:
+            function_names = {fn.name for fn in scalar_functions}
+            names = function_names | set(self.aliases)
+            runtime_names = {'int', 'float', 'str', 'bool', 'bytes', 'list', 'dict', 'set', 'tuple',
+                             'object', 'type', 'Any', 'Literal', 'Optional', 'Union', 'Callable', 'typing'}
+            names.update(local for local, (module, name) in self.imports.items()
+                         if local in runtime_names and
+                         (local != name or module not in ('typing', 'typing_extensions', 'collections.abc')))
+            names.update(local for local, module in self.module_imports.items()
+                         if local in runtime_names - {'typing'}
+                         or (local == 'typing' and module != 'typing'))
+            def check_hint(annotation):
+                for root in sorted(self.annotation_names(annotation) & names):
+                    self.error(annotation, f'name {root} shadows a declared annotation reference. Rename that declaration or import alias')
+            for fn in scalar_functions:
+                for arg, _, _ in self.scalar_parameters(fn):
+                    check_hint(arg.annotation)
+                check_hint(fn.returns)
+            for annotation in self.aliases.values():
+                check_hint(annotation)
+        if scalar_functions is not None:
             return self.emit_scalars(scalar_functions)
-        job = self.job
-        mod = title(self.identifier(camel(job['name']), self.tree, stem=True, exact=True))
-        functions = {}
-        for node in self.tree.body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not node.name.startswith('_'):
-                functions.setdefault(node.name, []).append(node)
-        classes = [n for n in self.tree.body if isinstance(n, ast.ClassDef) and n.name not in self.codecs]
-        member_info = {}
-        class_fields = {}
-        for node in classes:
-            self.class_exposures[node.name] = self.class_exposure(node)
-            policy = self.class_exposures[node.name]
-            def permitted(name, key):
-                values = policy[key]
-                return values == 'all' or name in values
-            node.body = [member for member in node.body
-                         if not (isinstance(member, ast.Assign) and len(member.targets) == 1 and
-                                 isinstance(member.targets[0], ast.Name) and
-                                 member.targets[0].id == '__monty_exposure__')
-                         and (not isinstance(member, ast.AnnAssign) or
-                              permitted(member.target.id, 'eager_attrs') or
-                              permitted(member.target.id, 'lazy_attrs'))
-                         and (not isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)) or
-                              (any(ast.unparse(decorator) == 'property' for decorator in member.decorator_list) and
-                               permitted(member.name, 'lazy_attrs')) or
-                              (member.name != '__init__' and permitted(member.name, 'allowed_methods')) or
-                              (member.name == '__init__' and policy['init']))]
-            fields = [n for n in node.body if isinstance(n, ast.AnnAssign)]
-            class_fields[node.name] = fields
-            methods = [n for n in node.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
-            if any(ast.unparse(d) == 'dataclass' for d in node.decorator_list) and self.class_exposures[node.name]['init']:
-                init = ast.parse('def __init__(self) -> None: ...').body[0]
-                init.args.args += [ast.arg(arg=f.target.id, annotation=f.annotation) for f in fields]
-                init.args.defaults = [f.value for f in fields if f.value is not None]
-                methods.insert(0, init)
-            for original in methods:
-                fn = copy.deepcopy(original)
-                decorators = [ast.unparse(d) for d in fn.decorator_list]
-                kind = 'static' if 'staticmethod' in decorators else ('class' if 'classmethod' in decorators else ('property' if 'property' in decorators else 'instance'))
-                if kind != 'static':
-                    if fn.args.posonlyargs: fn.args.posonlyargs.pop(0)
-                    else: fn.args.args.pop(0)
-                fn.name = node.name[:1].lower() + node.name[1:] + '_' + ('construct' if original.name == '__init__' else original.name)
-                if fn.name in functions:
-                    self.error(original, f'Dart name collision: {fn.name}; choose distinct class or function names')
-                functions[fn.name] = [fn]
-                member_info[fn.name] = (node, original, kind)
-        lines, handlers, groups = [], [], []
-        for node in classes:
-            cls = '_$' + mod + title(self.identifier(node.name, node, stem=True))
-            fields = class_fields[node.name]
-            for field in fields:
-                self.identifier(field.target.id, field, scope=('class', id(node)), unique=True)
-            lines += [f'final class {cls} {{', f'  {cls}(' + ', '.join('this.' + self.identifier(f.target.id, f) for f in fields) + ');']
-            for field in fields:
-                typ, _ = self.lower(field.annotation)
-                lines += [f'  {typ} {self.identifier(field.target.id, field)};']
-            lines += ['}']
-        profiles = json.loads(presentations(self)['declarations.json'])['capabilities']
-        used = set()
-        def overlapping(a, b):
-            left, right = ast.unparse(a), ast.unparse(b)
-            if left == right: return True
-            if left in ('int', 'bool', 'float') and right in ('int', 'bool', 'float'): return True
-            if isinstance(a, ast.Subscript) and isinstance(b, ast.Subscript):
-                return ast.unparse(a.value) == ast.unparse(b.value) and ast.unparse(a.value) in ('list', 'dict', 'set', 'Mapping')
-            return False
-        for name, overloads in functions.items():
-            for index, first in enumerate(overloads):
-                for second in overloads[index+1:]:
-                    a = first.args.posonlyargs + first.args.args + first.args.kwonlyargs
-                    b = second.args.posonlyargs + second.args.args + second.args.kwonlyargs
-                    if len(a) == len(b) and all(overlapping(x.annotation, y.annotation) for x, y in zip(a, b)):
-                        self.error(second, 'ambiguous overload predicates: ' + name)
-            display_name = (member_info[name][0].name + '.' + member_info[name][1].name
-                            if name in member_info else name)
-            method = self.identifier(name, overloads[0], scope='methods', reserved=FACTORY_LOCALS | {prefix + node.name for prefix in ('host', 'class') for node in classes})
-            if method in used: self.error(overloads[0], 'Dart name collision: ' + name)
-            used.add(method)
-            variants = []
-            for index, fn in enumerate(overloads):
-                suffix = str(index + 1) if len(overloads) > 1 else ''
-                handler = method + suffix
-                self.identifier(handler.lstrip('$'), fn, scope='handlers', exact=True)
-                cls = '_$' + mod + title(handler) + 'Args'
-                decoder = '_$decode' + mod + title(handler)
-                self.context = name + '.return'
-                ret, _ = self.lower(fn.returns)
-                if isinstance(fn, ast.AsyncFunctionDef):
-                    ret = f'Future<{ret}>'
-                else:
-                    ret = f'FutureOr<{ret}>'
-                handlers.append((handler, cls, ret, isinstance(fn, ast.AsyncFunctionDef)))
-                positional = fn.args.posonlyargs + fn.args.args
-                params = list(zip(positional, [None]*(len(positional)-len(fn.args.defaults)) + fn.args.defaults)) + list(zip(fn.args.kwonlyargs, fn.args.kw_defaults))
-                packs = [(fn.args.vararg, 'list'), (fn.args.kwarg, 'dict')]
-                pack_args = [a for a, _ in packs if a is not None]
-                fields = [self.identifier(arg.arg, arg, scope=('args', id(fn))) for arg, _ in params] + [self.identifier(a.arg, a, scope=('args', id(fn))) for a in pack_args]
-                if len(set(fields)) != len(fields): self.error(fn, 'Dart parameter name collision; choose distinct aliases')
-                lines += [f'/// `{ast.unparse(fn).splitlines()[0]}`', f'final class {cls} {{', f'  const {cls}(' + ', '.join('this.' + field for field in fields) + ');']
-                for (arg, default), field in zip(params, fields):
-                    self.context = name + '.' + arg.arg
-                    typ, _ = self.lower(arg.annotation)
-                    lines += [f'  /// Python `{arg.arg}: {ast.unparse(arg.annotation)}`.', f'  final {typ} {field};']
-                for arg, kind in packs:
-                    if arg is not None:
-                        self.context = name + '.' + arg.arg
-                        typ, _ = self.lower(arg.annotation)
-                        typ = f'List<{typ}>' if kind == 'list' else f'Map<String, {typ}>'
-                        lines += [f'  final {typ} {self.identifier(arg.arg, arg)};']
-                lines += ['}', f'{cls} {decoder}(List<MontyValue> p, Map<String, MontyValue> k, _$' + mod + 'Supplement supplement, BindingSession session) {']
-                overload_profiles = [p for p in profiles if p['name'] == name]
-                profile = overload_profiles[index] if index < len(overload_profiles) else {'accepted': True, 'refused_parameters': []}
-                if not profile['accepted']:
-                    lines += [f"  if (session.narrowed) bindingError('{display_name}() capability is outside the narrowed profile');"]
-                for refused in profile['refused_parameters']:
-                    position = next((i for i, (arg, _) in enumerate(params[:len(positional)]) if arg.arg == refused), None)
-                    supplied = (f'p.length > {position} || ' if position is not None else '') + f'k.containsKey({quote(refused)})'
-                    lines += [f"  if (session.narrowed && ({supplied})) bindingError('{display_name}() argument {refused} is outside the narrowed profile');"]
-                keys = [arg.arg for arg, _ in params if arg not in fn.args.posonlyargs]
-                # CPython validates keywords before positional count and missing arguments.
-                posonly = [arg.arg for arg in fn.args.posonlyargs]
-                if fn.args.kwarg is None:
-                    lines += ['  for (final key in k.keys) {']
-                for i, (arg, _) in enumerate(params[:len(positional)]):
-                    if arg.arg in keys:
-                        condition = f'key == {quote(arg.arg)} && p.length > {i}' if fn.args.kwarg is None else f'p.length > {i} && k.containsKey({quote(arg.arg)})'
-                        lines += [f'  if ({condition}) bindingError("{display_name}() got multiple values for argument \'{arg.arg}\'");']
-                if fn.args.kwarg is None:
-                    if posonly:
-                        lines += ['  final positionalKeywords = <String>[' + ', '.join(f'if (k.containsKey({quote(key)})) {quote(key)}' for key in posonly) + '];',
-                                  '  if (!<String>{' + ', '.join(quote(key) for key in keys) + '}.contains(key) && positionalKeywords.isNotEmpty) bindingError("' + display_name + '() got some positional-only arguments passed as keyword arguments: \'${positionalKeywords.join(", ")}\'");']
-                    lines += ['    if (!<String>{' + ', '.join(quote(key) for key in keys) + f'}}.contains(key)) unexpectedKeyword({quote(display_name)}, key, <String>[' + ', '.join(quote(key) for key in keys) + ']);', '  }']
-                required = len(positional) - len(fn.args.defaults)
-                count = str(len(positional)) if not fn.args.defaults else f'from {required} to {len(positional)}'
-                noun = 'argument' if len(positional) == 1 else 'arguments'
-                if fn.args.vararg is None: lines += [f'  if (p.length > {len(positional)}) {{', '    final keywordCount = <String>{' + ', '.join(quote(arg.arg) for arg in fn.args.kwonlyargs) + '}.where(k.containsKey).length;', f'    tooManyArguments({quote(display_name)}, {quote(count)}, {quote(noun)}, p.length, keywordCount);', '  }']
-                for kind, selected in [('positional', params[:len(positional)]), ('keyword-only', params[len(positional):])]:
-                    tests = []
-                    for arg, default in selected:
-                        if default is not None: continue
-                        i = next(i for i, (a, _) in enumerate(params) if a is arg)
-                        absent = (f'p.length <= {i}' if i < len(positional) else 'true') + (f' && !k.containsKey({quote(arg.arg)})' if arg.arg in keys else '')
-                        tests.append(f'if ({absent}) {quote(arg.arg)}')
-                    if tests:
-                        lines += [f'  missingArguments({quote(display_name)}, {quote(kind)}, <String>[' + ', '.join(tests) + ']);']
-                for i, (arg, default) in enumerate(params):
-                    key = arg.arg
-                    fallback = self.default(default, name + '.' + key)
-                    expr = (f'p.length > {i} ? p[{i}] : ' if i < len(positional) else '') + (f'k[{quote(key)}] ?? ' if key in keys else '') + fallback
-                    self.context = name + '.' + arg.arg
-                    _, decode = self.lower(arg.annotation)
-                    absent = (f'p.length <= {i}' if i < len(positional) else 'true') + (f' && !k.containsKey({quote(key)})' if key in keys else '')
-                    decoded = f'decodeArgument({quote(display_name)}, {quote(key)}, () => {decode("raw"+str(i))})'
-                    if default is not None and (ast.literal_eval(default) is Ellipsis or isinstance(ast.literal_eval(default), (list, dict, set))):
-                        recipe = fallback[:-2]
-                        decoded = f'{absent} ? session.defaultValue({quote(job.get("package", "") + "/" + job["library"] + "::" + job["name"] + "." + handler + "." + key)}, {recipe}, (raw) => {decode("raw")}, (value) => {self.encode(arg.annotation, "value")}) : {decoded}'
-                        # The recipe runs only through the session cache.
-                        expr = expr[:-len(fallback)] + 'const MontyNone()'
-                    lines += [f'  final raw{i} = {expr};', f'  final value{i} = {decoded};']
-                values = [f'value{i}' for i in range(len(params))]
-                for arg, kind in packs:
-                    if arg is None: continue
-                    self.context = name + '.' + arg.arg
-                    _, decode = self.lower(arg.annotation)
-                    field = self.identifier(arg.arg, arg, scope=('variadic locals', id(fn)), dollar=True)
-                    if kind == 'list':
-                        expr = f'p.skip({len(positional)}).map((item) => {decode("item")}).toList()'
-                    else:
-                        keys_expr = '<String>{' + ', '.join(quote(key) for key in keys) + '}'
-                        expr = f'{{for (final entry in k.entries) if (!{keys_expr}.contains(entry.key)) entry.key: {decode("entry.value")}}}'
-                    lines += [f'  final {field} = decodeArgument({quote(name)}, {quote(arg.arg)}, () => {expr});']
-                    values.append(field)
-                lines += [f'  return {cls}(' + ', '.join(values) + ');', '}']
-                variants.append((handler, decoder, cls, fn.returns, isinstance(fn, ast.AsyncFunctionDef)))
-            groups.append((name, variants))
-        # Generated required constructor means missing policy entries are analyzer errors.
-        supplement = '_$' + mod + 'Supplement'
-        lines += [f'final class {supplement} {{', f'  const {supplement}(' + ('{' + ', '.join('required this.'+name for name in self.members) + '}' if self.members else '') + ');']
-        lines += [f'  final {typ} {name};' for name, typ in self.members.items()]
-        lines += ['}']
-        factory = '_$' + job['name'] + ('Functions' if job['inline'] else 'Module')
-        has_values = bool(classes) or any(isinstance(n, ast.AnnAssign) and n.value is not None and isinstance(n.value, ast.Constant) for n in self.tree.body)
-        result = ('Map<String, MontyValue>' if has_values else 'Map<String, ExternalFunction>') if job['inline'] else 'ExternalModule'
-        lines += [f'{result} {factory}({{required {supplement} supplement, BindingSession? session,']
-        for handler, cls, ret, _ in handlers:
-            info = next((v for k, v in member_info.items() if self.identifier(k, v[1]) == handler), None)
-            receiver = ''
-            if info:
-                node, original, kind = info
-                if original.name == '__init__': ret = '_$' + mod + title(self.identifier(node.name, node, stem=True))
-                elif kind in ('instance', 'property'): receiver = '_$' + mod + title(self.identifier(node.name, node, stem=True)) + ' self, '
-                elif kind == 'class': receiver = 'HostClass<_$' + mod + title(self.identifier(node.name, node, stem=True)) + '> cls, '
-            lines += [f'  required {ret} Function({receiver}{cls} args) {handler},']
-        lines += ['}) {', '  final state = session ?? BindingSession();']
-        if any(original.name != '__init__' and not isinstance(original, ast.AsyncFunctionDef)
-               for owner, original, kind in member_info.values()):
-            lines += ['  FutureOr<MontyValue> _$encodeMember<T>(FutureOr<T> result, MontyValue Function(T) encode) {',
-                      '    if (result is Future<T>) return (() async => encode(await result))();',
-                      '    return encode(result);', '  }']
-        for raw, alias in job.get('aliases', {}).items():
-            field = 'alias' + ''.join(c if c.isascii() and c.isalnum() else 'U' + format(ord(c), '04x') for c in title(raw))
-            field = self.identifier(field, self.tree, exact=True)
-            if field in self.members:
-                lines += [f'  validateAlias(supplement.{field}, {quote(raw)}, {quote(alias)});']
-        if has_values:
-            lines += ['  final values = <String, MontyValue>{};']
-            for node in self.tree.body:
-                if isinstance(node, ast.AnnAssign) and isinstance(node.value, ast.Constant):
-                    lines += [f'  values[{quote(node.target.id)}] = {self.default(node.value, node.target.id)};']
-            for node in classes:
-                name = self.identifier(node.name, node, stem=True)
-                cls = '_$' + mod + title(name)
-                datatype = any(ast.unparse(d) == 'dataclass' for d in node.decorator_list)
-                members = 'null'
-                for field in reversed(class_fields[node.name]):
-                    members = f'HostDeclaration({quote(field.target.id)}, kind: HostDeclarationKind.attribute, type: {runtime_annotation(field.annotation)}, next: {members})'
-                for key, (owner, original, kind) in reversed(list(member_info.items())):
-                    if owner is node:
-                        decl = runtime_declaration(original)
-                        members = decl[:-1] + ', next: ' + members + ')'
-                lines += [f'  late final HostClass<{cls}> host{name};', f'  host{name} = HostClass<{cls}>({quote(node.name)}, isDataclass: {str(datatype).lower()}, declaration: const HostDeclaration({quote(node.name)}, kind: HostDeclarationKind.classType, firstMember: {members}),']
-                def invocation(key, original, kind):
-                    handler = self.identifier(key, original)
-                    decoder = '_$decode' + mod + title(handler)
-                    args = f'{decoder}(p, k, supplement, state)'
-                    if original.name == '__init__': return handler + '(' + args + ')'
-                    receiver = 'self, ' if kind in ('instance', 'property') else (f'host{name}, ' if kind == 'class' else '')
-                    self.context = key + '.return'
-                    call = handler + '(' + receiver + args + ')'
-                    if not isinstance(original, ast.AsyncFunctionDef):
-                        return f'_$encodeMember({call}, (value) => {self.encode(original.returns, "value")})'
-                    call = 'await ' + call
-                    return self.encode(original.returns, call)
-                for key, (owner, original, kind) in member_info.items():
-                    if owner is node and original.name == '__init__': lines += [f'    construct: (p, k) => {invocation(key, original, kind)},']
-                lines += ['    methods: {']
-                for key, (owner, original, kind) in member_info.items():
-                    if owner is node and kind in ('class', 'static'):
-                        prefix = 'async ' if isinstance(original, ast.AsyncFunctionDef) else ''
-                        lines += [f'      {quote(original.name)}: (p, k) {prefix}=> {invocation(key, original, kind)},']
-                lines += ['    },', '    instance: (fields: {']
-                for field in class_fields[node.name]:
-                    lines += [f'      {quote(field.target.id)}: (self) => {self.encode(field.annotation, "self." + self.identifier(field.target.id, field))},']
-                lines += ['    }, properties: {']
-                for key, (owner, original, kind) in member_info.items():
-                    if owner is node and kind == 'property':
-                        expr = invocation(key, original, kind).replace('(p, k,', '(<MontyValue>[], <String, MontyValue>{},')
-                        prefix = 'async ' if isinstance(original, ast.AsyncFunctionDef) else ''
-                        lines += [f'      {quote(original.name)}: (self) {prefix}=> {expr},']
-                lines += ['    }, methods: {']
-                for key, (owner, original, kind) in member_info.items():
-                    if owner is node and kind in ('instance', 'static', 'class') and original.name != '__init__':
-                        prefix = 'async ' if isinstance(original, ast.AsyncFunctionDef) else ''
-                        lines += [f'      {quote(original.name)}: (self, p, k) {prefix}=> {invocation(key, original, kind)},']
-                exposure = self.class_exposures[node.name]
-                policies = self.dart_policy(exposure)
-                class_policies = self.dart_policy(dict(exposure, eager_attrs=[]))
-                lines += ['    }),', '  );', f"  final class{name} = ClassType(host{name}, init: {str(exposure['init']).lower()}, policies: {class_policies}, instancePolicies: {policies});", f'  values[{quote(node.name)}] = class{name};', f'  bindingValueIdentities[class{name}] = {quote(ast.dump(node))};']
-        lines += ['  final functions = ' + f'generatedFunctions(_${mod}Declarations, [']
-
-        for name, variants in groups:
-            if name in member_info: continue
-            async_fn = any(async_ for handler, cls, ret, async_ in handlers if handler == variants[0][0])
-            invoker = 'invokeAsyncHandler' if async_fn else 'invokeHandler'
-            lines += [f'  MapEntry({quote(name)}, ExternalFunction({quote(name)}, {"coroutine(" if async_fn else ""}(p, k) async {{']
-            for handler, decoder, cls, annotation, is_async in variants[:-1]:
-                self.context = name + '.return'
-                lines += [f'    final args{handler} = tryBind(() => {decoder}(p, k, supplement, state));', f'    if (args{handler} case final args?) return {self.encode(annotation, "await " + handler + "(args)")};']
-            handler, decoder, cls, annotation, is_async = variants[-1]
-            self.context = name + '.return'
-            declaration = runtime_declaration(functions[name][0])
-            doc = ast.get_docstring(functions[name][0])
-            metadata = f', declaration: const {declaration}, docstring: {quote(doc) if doc else "null"}'
-            lines += [f'    return {self.encode(annotation, "await " + handler + "(" + decoder + "(p, k, supplement, state))")};', ('  })' if async_fn else '  }') + metadata + ')),']
-        lines += ['], state);']
-        for name, overloads in functions.items():
-            if name in member_info: continue
-            lines += [f'  if (functions[{quote(name)}] case final function?) bindingValueIdentities[function] = {quote(ast.dump(overloads[0]))};']
-        if has_values: lines += ['  values.addAll(functions);']
-        value = 'values' if has_values else 'functions'
-        lines += [f'  return {value};' if job['inline'] else f'  return ExternalModule({value});', '}']
-        if job['form'] == 'class':
-            lines += [f'abstract interface class _${mod}Host {{']
-            lines += [f'  {ret} {handler}({cls} args);' for handler, cls, ret, _ in handlers]
-            lines += [f'  {supplement} get supplement;', '}']
-        for union, left_type, right_type in self.union_types.values():
-            lines += [f'sealed class {union} {{ const {union}(); }}',
-                      f'final class {union}Left extends {union} {{ const {union}Left(this.value); final {left_type} value; }}',
-                      f'final class {union}Right extends {union} {{ const {union}Right(this.value); final {right_type} value; }}']
-        declarations = [f'const _${mod}Declarations = <BindingDeclaration>[']
-        for name, overloads in functions.items():
-            if name in member_info: continue
-            for fn in overloads:
-                signature = ast.unparse(fn).splitlines()[0]
-                declarations.append(f'  BindingDeclaration({quote(name)}, {quote(signature)}, {quote(ast.get_docstring(fn)) if ast.get_docstring(fn) else "null"}),')
-        lines += declarations + ['];']
-        return self.checked_output('\n'.join(lines))
-
-    def class_exposure(self, node):
-        """Read the non-executable exposure declaration from a class body."""
-        attributes = [member.target.id for member in node.body
-                      if isinstance(member, ast.AnnAssign) and isinstance(member.target, ast.Name)]
-        properties = [member.name for member in node.body
-                      if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)) and
-                      any(ast.unparse(decorator) == 'property' for decorator in member.decorator_list)]
-        methods = [member.name for member in node.body
-                   if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)) and
-                   member.name != '__init__' and not any(ast.unparse(decorator) == 'property' for decorator in member.decorator_list)]
-        has_init = any(isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)) and member.name == '__init__'
-                       for member in node.body) or any(ast.unparse(d) == 'dataclass' for d in node.decorator_list)
-        setting = next((n.value for n in node.body if isinstance(n, ast.Assign) and
-                        len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) and
-                        n.targets[0].id == '__monty_exposure__'), None)
-        defaults = {'init': has_init, 'eager_attrs': attributes, 'lazy_attrs': properties, 'allowed_methods': methods}
-        if setting is None:
-            return defaults
-        try:
-            value = ast.literal_eval(setting)
-        except (ValueError, TypeError):
-            self.error(setting, '__monty_exposure__ must be a literal mapping')
-        if not isinstance(value, dict) or set(value) - set(defaults):
-            self.error(setting, '__monty_exposure__ accepts init, eager_attrs, lazy_attrs and allowed_methods')
-        result = dict(defaults)
-        result.update(value)
-        for key in ('eager_attrs', 'lazy_attrs', 'allowed_methods'):
-            names = result[key]
-            if names != 'all' and (not isinstance(names, (list, tuple)) or any(not isinstance(n, str) for n in names)):
-                self.error(setting, f'__monty_exposure__ {key} must be a list of names or "all"')
-            if isinstance(names, (list, tuple)):
-                result[key] = list(names)
-        if type(result['init']) is not bool:
-            self.error(setting, '__monty_exposure__ init must be bool')
-        return result
-
-    @staticmethod
-    def dart_policy(exposure):
-        def member(value):
-            if value == 'all': return 'const ExposurePolicy.allPublic()'
-            if not value: return 'const ExposurePolicy.none()'
-            return 'ExposurePolicy.named([' + ', '.join(quote(name) for name in value) + '])'
-        return 'ExposurePolicies(eagerAttrs: ' + member(exposure['eager_attrs']) + ', lazyAttrs: ' + member(exposure['lazy_attrs']) + ', allowedMethods: ' + member(exposure['allowed_methods']) + ')'
+        self.error(self.tree, 'unsupported contract. Use hand-written declarations for this surface')
 
 
 def presentations(lowering):
+    lowering.scalar_functions()
     raw_tree = copy.deepcopy(lowering.tree)
-    narrowed = copy.deepcopy(lowering.tree)
-    for tree in (raw_tree, narrowed):
-        for cls in [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name not in lowering.codecs]:
-            policy = lowering.class_exposure(cls)
-            def enabled(name, field):
-                values = policy[field]
-                return values == 'all' or name in values
-            cls.body = [member for member in cls.body if
-                        not (isinstance(member, ast.Assign) and len(member.targets) == 1 and
-                             isinstance(member.targets[0], ast.Name) and member.targets[0].id == '__monty_exposure__')
-                        and (not isinstance(member, ast.AnnAssign) or enabled(member.target.id, 'eager_attrs') or enabled(member.target.id, 'lazy_attrs'))
-                        and (not isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)) or
-                             (member.name == '__init__' and policy['init']) or
-                             (any(ast.unparse(decorator) == 'property' for decorator in member.decorator_list) and enabled(member.name, 'lazy_attrs')) or
-                             (member.name != '__init__' and enabled(member.name, 'allowed_methods')))]
+    for fn in raw_tree.body:
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            docs = ast.get_docstring(fn, clean=False)
+            fn.body = ([ast.Expr(value=ast.Constant(value=docs))] if docs is not None else []) + [ast.Expr(value=ast.Constant(value=Ellipsis))]
+    narrowed = copy.deepcopy(raw_tree)
     capabilities = []
     for fn in narrowed.body:
         if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)): continue
@@ -1348,48 +1312,133 @@ def presentations(lowering):
         bare.append(ast.unparse(fn))
     declaration = {'schema': 1, 'module': lowering.job['name'], 'library': lowering.job['library'], 'package': lowering.job.get('package', ''), 'default_state_version': 1, 'capabilities': capabilities,
                    'declarations': [{'name': n.name, 'signature': ast.unparse(n), 'docstring': ast.get_docstring(n)} for n in lowering.tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]}
-    return {'raw.pyi': ast.unparse(raw_tree) + '\n', 'narrowed.pyi': narrow_text, 'bare.pyi': '\n'.join(bare) + '\n', 'declarations.json': json.dumps(declaration, sort_keys=True, indent=2) + '\n'}
+    artifacts = {'raw.pyi': ast.unparse(raw_tree) + '\n', 'narrowed.pyi': narrow_text, 'bare.pyi': '\n'.join(bare) + '\n', 'declarations.json': json.dumps(declaration, sort_keys=True, indent=2) + '\n'}
+    for suffix, content in artifacts.items():
+        if suffix.endswith('.pyi'):
+            try:
+                StubScanner(content).scan()
+            except StubScanError as error:
+                raise ValueError(f'{lowering.job["source_path"]}: MONTY_UNSUPPORTED_SOURCE '
+                                 f'generated {suffix}: {error}. Use scanner-compatible declarations') from error
+    return artifacts
 
 
-def agreement_probes(job):
-    """Build checker/decoder call probes without changing generated bindings."""
-    tree = ast.parse(textwrap.dedent(job['source']))
+def agreement_probes(job, nominal_values=None):
+    """Build calls that follow runtime conversion and Python parameter kinds."""
+    lowering = Lowering(job)
+    lowering.emit()
     rows = []
-    functions = [(node.name, node) for node in tree.body
-                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-                 and not node.name.startswith('_')]
-    for cls in [node for node in tree.body if isinstance(node, ast.ClassDef)]:
-        functions.extend((f'{cls.name}.{node.name}', node) for node in cls.body
-                         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-                         and not node.name.startswith('_'))
-    for name, fn in functions:
-        args = fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs
-        defaults = [None] * (len(fn.args.posonlyargs + fn.args.args) - len(fn.args.defaults)) + fn.args.defaults
-        defaults = dict(zip([arg.arg for arg in fn.args.posonlyargs + fn.args.args], defaults))
-        defaults.update({arg.arg: default for arg, default in zip(fn.args.kwonlyargs, fn.args.kw_defaults)})
-        typed = [arg for arg in args if arg.annotation is not None]
-        for arg in typed:
-            typ = ast.unparse(arg.annotation)
-            valid = {'int': '1', 'float': '1.5', 'str': "'x'", 'bool': 'True', 'bytes': "b'x'",
-                     'None': 'None', 'Any': 'None', 'object': 'None', 'dict[str, str]': "{'x': 'y'}"}.get(typ, 'None')
-            invalid = "'wrong'" if typ not in ('str', 'bytes') else '1'
-            variants = [('declared', valid, 'accepted'), ('wrong-type', invalid, 'TypeError')]
-            if typ == 'int': variants.append(('bool-for-int', 'True', 'TypeError'))
-            if typ == 'float': variants.append(('int-for-float', '1', 'accepted'))
-            if typ == 'int':
-                variants += [('past-53-bits', '9007199254740993', 'accepted'),
-                             ('past-63-bits', '9223372036854775808', 'accepted')]
-            variants.append(('none', 'None', 'TypeError'))
+
+    def sample(annotation):
+        name = ast.unparse(lowering.resolve(annotation))
+        if name in lowering.codecs:
+            return (nominal_values or {}).get(name)
+        shape, children = lowering.type_parts(annotation)
+        if shape in ('nullable', 'None', 'Any'):
+            return 'None'
+        if shape in ('union', 'HostOptional'):
+            return sample(children[0])
+        if shape == 'Literal':
+            return ast.unparse(children[0])
+        if any(sample(child) is None for child in children):
+            return None
+        if shape == 'tuple':
+            return '(' + ''.join(sample(child) + ',' for child in children) + ')'
+        if shape == 'list':
+            return '[' + sample(children[0]) + ']'
+        if shape == 'set':
+            return '{' + sample(children[0]) + '}'
+        if shape == 'dict':
+            return '{' + sample(children[0]) + ': ' + sample(children[1]) + '}'
+        return {'int': '1', 'float': '1.5', 'str': "'x'", 'bool': 'True', 'bytes': "b'x'"}.get(shape)
+
+    for fn in lowering.scalar_functions():
+        parameters = lowering.scalar_parameters(fn)
+        values = {arg.arg: sample(arg.annotation) for arg, _, _ in parameters}
+        if any(value is None for value in values.values()):
+            continue
+
+        extra_keywords = []
+        candidate = 'unexpected'
+        while len(extra_keywords) < 2:
+            if candidate not in values:
+                extra_keywords.append(candidate)
+            candidate += '_extra'
+
+        def call(changed=None, value=None, omitted=()):
+            arguments = []
+            positional = any(kind == 'varArgs' and arg is changed for arg, _, kind in parameters)
+            omit_positional_tail = False
+            for arg, _, kind in parameters:
+                if arg.arg in omitted:
+                    omit_positional_tail |= kind == 'positionalOnly'
+                    continue
+                if omit_positional_tail and kind == 'positionalOnly':
+                    continue
+                expression = value if arg is changed else values[arg.arg]
+                if kind == 'positionalOnly' or positional and kind == 'positionalOrKeyword':
+                    arguments.append(expression)
+                elif kind == 'varArgs':
+                    if arg is changed:
+                        arguments.append(expression)
+                elif kind == 'varKeywords':
+                    if arg is changed:
+                        arguments.append(extra_keywords[0] + '=' + expression)
+                else:
+                    arguments.append(arg.arg + '=' + expression)
+            return fn.name + '(' + ', '.join(arguments) + ')'
+
+        # Exercise each variadic cardinality without changing fixed arguments.
+        for arg, _, kind in parameters:
+            if kind not in ('varArgs', 'varKeywords'):
+                continue
+            for count in ((0, 1, 3) if kind == 'varArgs' else (0, 1, 2)):
+                expression = ', '.join(
+                    ('' if kind == 'varArgs' or index == 0 else extra_keywords[index] + '=')
+                    + values[arg.arg] for index in range(count))
+                base = call(arg, expression) if count else call()
+                rows.append(dict(declaration=fn.name, parameter=arg.arg,
+                                 case=f'cardinality-{count}', call=base,
+                                 expected='accepted'))
+
+        rows.append(dict(declaration=fn.name, parameter=None, case='declared-call',
+                         call=call(), expected='accepted'))
+        for arg, default, kind in parameters:
+            lowering.context = fn.name + '.' + arg.arg
+            shape, children = lowering.type_parts(arg.annotation)
+            variants = [('declared', values[arg.arg], 'accepted')]
+            annotation = children[0] if shape == 'HostOptional' else arg.annotation
+            def accepts(value):
+                try:
+                    lowering.validate_default(arg, value, annotation, lowering.descriptor(annotation).typ)
+                    return True
+                except ValueError:
+                    return False
+            wrong = next((repr(value) for value in (1, 'wrong', [], {}, b'wrong', 1.25)
+                          if not accepts(value)), None)
+            if wrong is not None:
+                variants.append(('wrong-type', wrong, 'TypeError'))
+            variants.append(('none', 'None', 'accepted' if accepts(None) else 'TypeError'))
+            if shape == 'int':
+                variants.append(('bool-for-int', 'True', 'accepted'))
+                for boundary in (-9007199254740992, 9007199254740992, -9007199254740993, 9007199254740993):
+                    expected = 'accepted' if lowering.descriptor(arg.annotation).typ == 'BigInt' or abs(boundary) <= PORTABLE_INT_LIMIT else 'TypeError'
+                    variants.append((f'integer-{boundary}', str(boundary), expected))
+            if shape == 'float':
+                variants.append(('int-for-float', '1', 'accepted'))
             for case, value, expected in variants:
-                call_args = [f'{a.arg}={value}' if a is arg else f'{a.arg}={"None" if a.annotation else "None"}' for a in typed]
-                rows.append({'declaration': name, 'parameter': arg.arg, 'case': case,
-                             'call': f'{name}(' + ', '.join(call_args) + ')', 'expected': expected})
-        missing = next((a for a in args if a.annotation is not None and defaults.get(a.arg) is None), None)
-        if missing is not None:
-            rows.append({'declaration': name, 'parameter': missing.arg, 'case': 'missing-required',
-                         'call': f'{name}()', 'expected': 'TypeError'})
-        rows.append({'declaration': name, 'parameter': None, 'case': 'unexpected-keyword',
-                     'call': f'{name}(unexpected=1)', 'expected': 'TypeError'})
+                rows.append(dict(declaration=fn.name, parameter=arg.arg, case=case,
+                                 call=call(arg, value), expected=expected))
+            if default is not None or shape == 'HostOptional':
+                rows.append(dict(declaration=fn.name, parameter=arg.arg, case='default',
+                                 call=call(omitted=(arg.arg,)), expected='accepted'))
+            elif kind not in ('varArgs', 'varKeywords'):
+                rows.append(dict(declaration=fn.name, parameter=arg.arg, case='missing-required',
+                                 call=call(omitted=(arg.arg,)), expected='TypeError'))
+        if not any(kind == 'varKeywords' for _, _, kind in parameters):
+            base = call()
+            rows.append(dict(declaration=fn.name, parameter=None, case='unexpected-keyword',
+                             call=base[:-1] + ('' if base.endswith('()') else ', ') + 'unexpected=1)', expected='TypeError'))
     return {'schema': 1, 'module': job['name'], 'probes': rows}
 
 
@@ -1402,9 +1451,6 @@ def main():
     for library, jobs in groups.items():
         header = '// GENERATED by hostgen. Do not edit.\n// Divergence: annotations enforce eager conversion for host safety (upstream crates/monty-python/src/external.rs:105 at 1.7.0).\n// Input SHA256: ' + json.dumps(payload['hashes'], sort_keys=True) + '\n'
         lowerings = [Lowering(job) for job in jobs]
-        paths = [lowering.scalar_functions() is not None for lowering in lowerings]
-        if any(paths) and not all(paths):
-            raise ValueError(f'{library}: cannot mix scalar and deferred hostgen jobs in one library; split the jobs into separate Dart libraries')
         emitted = '\n'.join(lowering.emit() for lowering in lowerings)
         lowerings[0].checked_output(emitted)
         files[pathlib.Path(library).with_suffix('.g.dart')] = header + f"part of '{pathlib.Path(library).name}';\n" + emitted + '\n'
@@ -1418,7 +1464,12 @@ def main():
     for path, content in files.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content.replace('.map((item) => MontyValue.fromDart(item))', '.map(MontyValue.fromDart)'), encoding='utf-8', newline='\n')
-    subprocess.run([shutil.which('dart'), 'format', *[str(p) for p in files if p.suffix == '.dart']], check=True)
+        if path.suffix == '.pyi':
+            try:
+                StubScanner(path.read_text(encoding='utf-8')).scan()
+            except StubScanError as error:
+                raise ValueError(f'{path}: {error}. Report this hostgen rendering disagreement') from error
+    subprocess.run([shutil.which('dart'), '--suppress-analytics', 'format', *[str(p) for p in files if p.suffix == '.dart']], check=True)
     for path in files: print('GENERATED', path)
 
 
