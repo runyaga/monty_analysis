@@ -412,7 +412,7 @@ class Lowering:
         self.context = ''
         integers = job.get('integers', 'BigInt')
         self.integer_policies = integers if isinstance(integers, dict) else {}
-        self.ints = self.integer_policies.get('default', 'int') if isinstance(integers, dict) else integers
+        self.ints = self.integer_policies.get('default', 'BigInt') if isinstance(integers, dict) else integers
         if self.ints not in ('int', 'BigInt') or any(v not in ('int', 'BigInt') for v in self.integer_policies.values()):
             self.config_error('integers', 'integers must be int or BigInt')
         allowed = {'name', 'library', 'source', 'source_path', 'source_line', 'inline', 'form', 'stubs', 'supplement', 'codecs', 'integers', 'aliases', 'dependencies', 'capabilities', 'option_locations', 'package', 'source_column'}
