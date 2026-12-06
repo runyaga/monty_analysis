@@ -1086,3 +1086,50 @@ The native checker Dart test skips because its binary asset is absent.
 The Python runtime-consumer test skips because its external runtime checkout is absent.
 Only the pub.dev plugin dry run reports `BLOCKED_ON_PUBLISH`.
 Both local archive checks pass. The hosted plugin dry run requires monty_analysis on pub.dev.
+
+## 2026-12-06: Archive check failures in Git checkouts
+
+The archive command sets the same Git ceiling as the worktree publication dry run.
+The parent publish exclusion removes plugin files when archive creation can traverse the parent Git repository.
+A direct probe produces a 29-byte empty archive without the ceiling and a 4336-byte archive with it.
+The checker resolves missing package configurations with `dart pub get` before reading them.
+Resolution failures name the package directory and the command to run.
+Expected state, filesystem, and process failures print `FAILED` and return 65.
+Every run keeps its logs in a unique `monty-package-reports-` directory.
+Each package has separate worktree and hosted logs.
+Staging, extraction, and local server paths already belong to unique temporary directories.
+No prior decision found for these failures.
+
+Both failures reproduce at commit 46c754a before edits.
+Commands use `dart --suppress-analytics` because the sandbox blocks the default telemetry write.
+
+- Clean worktree: `dart --suppress-analytics run tool/check_packages.dart`, exit 255.
+  Tail: `monty_analysis_plugin worktree: PASSED (zero warnings).`, then `Bad state: monty_analysis_plugin archive lacks pubspec.yaml`.
+- Fresh clone under `$TMPDIR`, after root `dart --suppress-analytics pub get` only: checker exit 255.
+  Tail: `monty_analysis hosted: PASSED (zero warnings).`, then `PathNotFoundException` for `plugin/.dart_tool/package_config.json`.
+
+Both fixed runs use `dart --suppress-analytics run tool/check_packages.dart` and return 69.
+The fresh clone contains the uncommitted patch and receives only root `dart pub get` before the checker.
+Both runs report these completion lines:
+
+```text
+monty_analysis archive toolchain PASSED (4 libraries, 7 assets).
+monty_analysis_plugin archive toolchain PASSED (2 libraries, 7 assets).
+Hosted plugin consumer analyze exit 0
+Analyzing consumer...
+No issues found!
+Hosted plugin consumer: PASSED (zero warnings).
+Local hosted rehearsal served 2 monty_analysis archive download(s).
+Local hosted rehearsal served 2 monty_analysis_plugin archive download(s).
+BLOCKED_ON_PUBLISH: publish monty_analysis before the plugin.
+```
+
+Regression tests cover parent publish exclusions, missing configurations, and failed resolution diagnostics.
+The package-check test file passes 30 tests in 20 seconds.
+`dart --suppress-analytics analyze --fatal-infos` returns 0 with `No issues found!`.
+`dart --suppress-analytics test --reporter expanded` returns 0 with `00:30 +39 ~1: All tests passed!`.
+`python3 -m unittest discover -s test -p 'test*.py'` runs 84 tests and returns 1.
+The runtime consumer fails with `InvalidHostDeclaration(unions.Token): Unsupported annotation: unions.Token` against the external dart_monty2 checkout.
+The unmodified fresh clone's Python suite returns 0 with 84 tests and one skip because its default runtime checkout is absent.
+`git diff --check` returns 0.
+No files are staged or committed.

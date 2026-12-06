@@ -22,6 +22,70 @@ void main() {
   });
   tearDownAll(() => hosted.deleteSync(recursive: true));
 
+  test('nested package archive ignores the parent publish exclusions', () async {
+    final root = Directory.systemTemp.createTempSync('nested-archive-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final git = await Process.run('git', ['init', root.path]);
+    expect(git.exitCode, 0, reason: '${git.stderr}');
+    File('${root.path}/.pubignore').writeAsStringSync('/plugin/\n');
+    final package = Directory('${root.path}/plugin')..createSync();
+    File('${package.path}/pubspec.yaml').writeAsStringSync(
+      'name: nested_fixture\nversion: 0.160.0\nenvironment:\n  sdk: ^3.14.0\n',
+    );
+    Directory('${package.path}/lib').createSync();
+    File('${package.path}/lib/main.dart').writeAsStringSync('library;');
+    final archive = File('${root.path}/plugin.tar.gz');
+    await createPackageArchive(
+      package.path,
+      archive,
+      repositoryRoot: root.path,
+    );
+    final listing = await Process.run('tar', ['-tzf', archive.path]);
+    expect(listing.exitCode, 0, reason: '${listing.stderr}');
+    expect(
+      '${listing.stdout}'.split('\n'),
+      containsAll(['pubspec.yaml', 'lib/main.dart']),
+    );
+  });
+
+  test('missing package configuration runs pub get', () async {
+    final package = Directory.systemTemp.createTempSync('unresolved-package-');
+    addTearDown(() => package.deleteSync(recursive: true));
+    File('${package.path}/pubspec.yaml').writeAsStringSync(
+      'name: unresolved_fixture\nenvironment:\n  sdk: ^3.14.0\n',
+    );
+    final config = await ensurePackageConfiguration(package.path);
+    expect(config.existsSync(), isTrue);
+    expect(
+      (jsonDecode(config.readAsStringSync())
+          as Map<String, dynamic>)['packages'],
+      isNotEmpty,
+    );
+  });
+
+  test('failed dependency resolution names the pub get command', () async {
+    final package = Directory.systemTemp.createTempSync('invalid-package-');
+    addTearDown(() => package.deleteSync(recursive: true));
+    File('${package.path}/pubspec.yaml')
+        .writeAsStringSync('''name: invalid_fixture
+environment:
+  sdk: ^3.14.0
+dependencies:
+  missing:
+    path: absent
+''');
+    await expectLater(
+      ensurePackageConfiguration(package.path),
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'diagnostic',
+          contains('Run `dart pub get` in ${package.path}'),
+        ),
+      ),
+    );
+  });
+
   final archives = <String, Set<String>>{
     tool: {
       'lib/src/hostgen/emit.py',

@@ -669,9 +669,59 @@ Future<void> main(List<String> arguments) async {
       local,
       localPublication: arguments.contains('--local-hosted'),
     );
+  } on StateError catch (error) {
+    stderr.writeln('FAILED: ${error.message}');
+    exitCode = 65;
+  } on FileSystemException catch (error) {
+    stderr.writeln('FAILED: $error');
+    exitCode = 65;
+  } on ProcessException catch (error) {
+    stderr.writeln('FAILED: $error');
+    exitCode = 65;
   } finally {
     await local.close();
   }
+}
+
+Future<File> ensurePackageConfiguration(String directory) async {
+  final config = File('$directory/.dart_tool/package_config.json');
+  if (!config.existsSync()) {
+    final get = await Process.run(Platform.resolvedExecutable, [
+      '--suppress-analytics',
+      'pub',
+      'get',
+    ], workingDirectory: directory);
+    require(
+      get.exitCode == 0 && config.existsSync(),
+      'Run `dart pub get` in $directory. '
+      'Dependency resolution failed (exit ${get.exitCode}):\n'
+      '${get.stdout}\n${get.stderr}',
+    );
+  }
+  return config;
+}
+
+Future<void> createPackageArchive(
+  String directory,
+  File archive, {
+  required String repositoryRoot,
+}) async {
+  final pack = await Process.run(
+    Platform.resolvedExecutable,
+    [
+      '--suppress-analytics',
+      'pub',
+      'publish',
+      '--skip-validation',
+      '--to-archive=${archive.path}',
+    ],
+    workingDirectory: directory,
+    environment: {'GIT_CEILING_DIRECTORIES': repositoryRoot},
+  );
+  require(
+    pack.exitCode == 0,
+    '$directory archive creation failed: ${pack.stdout} ${pack.stderr}',
+  );
 }
 
 Future<void> _checkPackages(
@@ -696,6 +746,8 @@ Future<void> _checkStagedPackages(
   required bool localPublication,
 }) async {
   final archives = <String, Set<String>>{};
+  final reports = Directory.systemTemp.createTempSync('monty-package-reports-');
+  stdout.writeln('Package reports: ${reports.path}');
   final environment = <String, String>{
     if (localPublication) 'PUB_HOSTED_URL': local.url,
     if (localPublication) 'PUB_CACHE': '${local.temporary.path}/cache',
@@ -745,7 +797,7 @@ Future<void> _checkStagedPackages(
       );
     }
 
-    final configFile = File('$directory/.dart_tool/package_config.json');
+    final configFile = await ensurePackageConfiguration(directory);
     final config =
         jsonDecode(configFile.readAsStringSync()) as Map<String, dynamic>;
     final packages = <String, String>{};
@@ -790,7 +842,7 @@ Future<void> _checkStagedPackages(
       },
     );
     final output = '${result.stdout}\n${result.stderr}';
-    final report = File('${Directory.systemTemp.path}/a5-$name-dry-run.log');
+    final report = File('${reports.path}/$name-dry-run.log');
     report.writeAsStringSync(output);
     stdout.writeln('$name dry-run exit ${result.exitCode}: ${report.path}');
     stdout.writeln(
@@ -799,17 +851,7 @@ Future<void> _checkStagedPackages(
     record('$name worktree', publishStatus(name, result.exitCode, output));
 
     final archiveFile = File('${staging.path}/$name.tar.gz');
-    final pack = await Process.run(Platform.resolvedExecutable, [
-      '--suppress-analytics',
-      'pub',
-      'publish',
-      '--skip-validation',
-      '--to-archive=${archiveFile.path}',
-    ], workingDirectory: directory);
-    require(
-      pack.exitCode == 0,
-      '$name archive creation failed: ${pack.stdout} ${pack.stderr}',
-    );
+    await createPackageArchive(directory, archiveFile, repositoryRoot: root);
     final staged = Directory('${staging.path}/$name')..createSync();
     final unpack = await Process.run('tar', [
       '-xzf',
@@ -922,7 +964,7 @@ Future<void> _checkStagedPackages(
       },
     );
     final hostedOutput = '${hosted.stdout}\n${hosted.stderr}';
-    File('${Directory.systemTemp.path}/a5-$name-hosted-dry-run.log')
+    File('${reports.path}/$name-hosted-dry-run.log')
         .writeAsStringSync(hostedOutput);
     stdout.writeln('$name hosted dry-run exit ${hosted.exitCode}');
     stdout.writeln(
