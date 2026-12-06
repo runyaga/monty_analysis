@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -55,6 +56,7 @@ try:
     run('dart', '--suppress-analytics', 'analyze', '--fatal-infos')
     run('dart', '--suppress-analytics', 'compile', 'kernel', 'bin/probe.dart', '-o', '.dart_tool/probe.dill')
     run('dart', '.dart_tool/probe.dill')
+    run(sys.executable, str(REPO / 'tool/runtime_agreement.py'), '--prove')
     verify_construction(REPO, ROOT, RUNTIME, run)
     with tempfile.TemporaryDirectory(prefix='hostgen-negative-', dir=ROOT / '.dart_tool') as temporary:
         negative = Path(temporary)
