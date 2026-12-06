@@ -1,0 +1,8 @@
+name: check_only_install
+version: 0.0.1
+publish_to: none
+description: Explicit installer and launcher for the check-only prototype.
+environment:
+  sdk: ^3.14.0
+dependencies:
+  crypto: ^3.0.8

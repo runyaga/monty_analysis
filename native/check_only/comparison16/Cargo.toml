@@ -1,0 +1,36 @@
+[package]
+name = "monty-check-only"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+default = ["checker16"]
+checker15 = []
+checker16 = []
+
+[workspace]
+
+[[bin]]
+name = "monty-check-only"
+path = "../src/main.rs"
+
+[dependencies]
+monty-type-checking = { git = "https://github.com/pydantic/monty", rev = "3f89dcbf82071896efb5e3ded507db4191e8d829" }
+monty-types = { git = "https://github.com/pydantic/monty", rev = "3f89dcbf82071896efb5e3ded507db4191e8d829" }
+monty-typeshed = { git = "https://github.com/pydantic/monty", rev = "3f89dcbf82071896efb5e3ded507db4191e8d829" }
+ruff_python_ast = "=0.0.14"
+ruff_python_parser = "=0.0.14"
+ruff_text_size = "=0.0.14"
+ruff_db = { version = "=0.0.14", features = ["serde"] }
+ty_python_semantic = "=0.0.14"
+ty_python_core = "=0.0.14"
+ty_module_resolver = "=0.0.14"
+salsa = { version = "=0.28.2", default-features = false, features = ["inventory", "macros", "salsa_unstable"] }
+sha2 = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+debug = 0
+strip = true

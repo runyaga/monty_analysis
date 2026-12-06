@@ -1,0 +1,685 @@
+{
+  "capability_profile": "experimental-syntax-and-ty-display",
+  "checker_revision": "3f89dcbf82071896efb5e3ded507db4191e8d829",
+  "checker_version": "1.6.0",
+  "diagnostics": [
+    {
+      "id": "unresolved-reference",
+      "message": "Name `staticmethod` used when not defined",
+      "severity": "Error",
+      "span": [
+        771,
+        783
+      ]
+    },
+    {
+      "id": "unresolved-reference",
+      "message": "Name `classmethod` used when not defined",
+      "severity": "Error",
+      "span": [
+        827,
+        838
+      ]
+    }
+  ],
+  "functions": [
+    {
+      "async": false,
+      "decorators": [],
+      "parameters": [
+        {
+          "annotation": "int",
+          "default": null,
+          "kind": "positional_only",
+          "name": "a",
+          "resolved_annotation": {
+            "display": "int",
+            "representation": "ty-display-not-stable-type-schema"
+          },
+          "resolved_binding_type": {
+            "display": "int",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        },
+        {
+          "annotation": "str",
+          "default": {
+            "inferred_type": {
+              "display": "Literal[\"hi\"]",
+              "representation": "ty-display-not-stable-type-schema"
+            },
+            "source": "\"hi\"",
+            "status": "unevaluated"
+          },
+          "kind": "positional_or_keyword",
+          "name": "b",
+          "resolved_annotation": {
+            "display": "str",
+            "representation": "ty-display-not-stable-type-schema"
+          },
+          "resolved_binding_type": {
+            "display": "str",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        },
+        {
+          "annotation": "float",
+          "default": null,
+          "kind": "var_positional",
+          "name": "args",
+          "resolved_annotation": {
+            "display": "float",
+            "representation": "ty-display-not-stable-type-schema"
+          },
+          "resolved_binding_type": {
+            "display": "tuple[float, ...]",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        },
+        {
+          "annotation": "Literal[\"fast\", \"safe\"]",
+          "default": {
+            "inferred_type": {
+              "display": "Literal[\"safe\"]",
+              "representation": "ty-display-not-stable-type-schema"
+            },
+            "source": "\"safe\"",
+            "status": "unevaluated"
+          },
+          "kind": "keyword_only",
+          "name": "mode",
+          "resolved_annotation": {
+            "display": "Literal[\"fast\", \"safe\"]",
+            "representation": "ty-display-not-stable-type-schema"
+          },
+          "resolved_binding_type": {
+            "display": "Literal[\"fast\", \"safe\"]",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        },
+        {
+          "annotation": "Optional[int]",
+          "default": {
+            "inferred_type": {
+              "display": "None",
+              "representation": "ty-display-not-stable-type-schema"
+            },
+            "source": "None",
+            "status": "unevaluated"
+          },
+          "kind": "keyword_only",
+          "name": "maybe",
+          "resolved_annotation": {
+            "display": "int | None",
+            "representation": "ty-display-not-stable-type-schema"
+          },
+          "resolved_binding_type": {
+            "display": "int | None",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        },
+        {
+          "annotation": "bytes",
+          "default": null,
+          "kind": "var_keyword",
+          "name": "kwargs",
+          "resolved_annotation": {
+            "display": "bytes",
+            "representation": "ty-display-not-stable-type-schema"
+          },
+          "resolved_binding_type": {
+            "display": "dict[str, bytes]",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        }
+      ],
+      "qualified_name": "shape",
+      "resolved_callable": {
+        "display": "def shape(a: int, /, b: str = \"hi\", *args: float, mode: Literal[\"fast\", \"safe\"] = \"safe\", maybe: int | None = None, **kwargs: bytes) -> list[int | str]",
+        "representation": "ty-display-not-stable-type-schema"
+      },
+      "return": {
+        "annotation": "list[int | str]",
+        "resolved_type": {
+          "display": "list[int | str]",
+          "representation": "ty-display-not-stable-type-schema"
+        }
+      },
+      "span": [
+        95,
+        274
+      ]
+    },
+    {
+      "async": false,
+      "decorators": [],
+      "parameters": [
+        {
+          "annotation": "Alias",
+          "default": null,
+          "kind": "positional_or_keyword",
+          "name": "values",
+          "resolved_annotation": {
+            "display": "dict[str, list[int | None]]",
+            "representation": "ty-display-not-stable-type-schema"
+          },
+          "resolved_binding_type": {
+            "display": "dict[str, list[int | None]]",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        },
+        {
+          "annotation": "tuple[int, str]",
+          "default": null,
+          "kind": "positional_or_keyword",
+          "name": "pair",
+          "resolved_annotation": {
+            "display": "tuple[int, str]",
+            "representation": "ty-display-not-stable-type-schema"
+          },
+          "resolved_binding_type": {
+            "display": "tuple[int, str]",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        },
+        {
+          "annotation": "set[str]",
+          "default": null,
+          "kind": "positional_or_keyword",
+          "name": "keys",
+          "resolved_annotation": {
+            "display": "set[str]",
+            "representation": "ty-display-not-stable-type-schema"
+          },
+          "resolved_binding_type": {
+            "display": "set[str]",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        }
+      ],
+      "qualified_name": "containers",
+      "resolved_callable": {
+        "display": "def containers(values: dict[str, list[int | None]], pair: tuple[int, str], keys: set[str]) -> dict[str, list[int]]",
+        "representation": "ty-display-not-stable-type-schema"
+      },
+      "return": {
+        "annotation": "dict[str, list[int]]",
+        "resolved_type": {
+          "display": "dict[str, list[int]]",
+          "representation": "ty-display-not-stable-type-schema"
+        }
+      },
+      "span": [
+        276,
+        373
+      ]
+    },
+    {
+      "async": false,
+      "decorators": [],
+      "parameters": [
+        {
+          "annotation": "Union[int, str]",
+          "default": null,
+          "kind": "positional_or_keyword",
+          "name": "x",
+          "resolved_annotation": {
+            "display": "int | str",
+            "representation": "ty-display-not-stable-type-schema"
+          },
+          "resolved_binding_type": {
+            "display": "int | str",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        },
+        {
+          "annotation": "int | None",
+          "default": {
+            "inferred_type": {
+              "display": "EllipsisType",
+              "representation": "ty-display-not-stable-type-schema"
+            },
+            "source": "...",
+            "status": "unevaluated"
+          },
+          "kind": "positional_or_keyword",
+          "name": "y",
+          "resolved_annotation": {
+            "display": "int | None",
+            "representation": "ty-display-not-stable-type-schema"
+          },
+          "resolved_binding_type": {
+            "display": "int | None",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        }
+      ],
+      "qualified_name": "unions",
+      "resolved_callable": {
+        "display": "def unions(x: int | str, y: int | None = ...) -> str | None",
+        "representation": "ty-display-not-stable-type-schema"
+      },
+      "return": {
+        "annotation": "Optional[str]",
+        "resolved_type": {
+          "display": "str | None",
+          "representation": "ty-display-not-stable-type-schema"
+        }
+      },
+      "span": [
+        374,
+        447
+      ]
+    },
+    {
+      "async": false,
+      "decorators": [],
+      "parameters": [
+        {
+          "annotation": "tuple[int, str]",
+          "default": {
+            "inferred_type": {
+              "display": "tuple[Literal[1], Literal[\"a\"]]",
+              "representation": "ty-display-not-stable-type-schema"
+            },
+            "source": "(1, \"a\")",
+            "status": "unevaluated"
+          },
+          "kind": "positional_or_keyword",
+          "name": "x",
+          "resolved_annotation": {
+            "display": "tuple[int, str]",
+            "representation": "ty-display-not-stable-type-schema"
+          },
+          "resolved_binding_type": {
+            "display": "tuple[int, str]",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        },
+        {
+          "annotation": "list[int]",
+          "default": {
+            "inferred_type": {
+              "display": "list[int]",
+              "representation": "ty-display-not-stable-type-schema"
+            },
+            "source": "[]",
+            "status": "unevaluated"
+          },
+          "kind": "positional_or_keyword",
+          "name": "items",
+          "resolved_annotation": {
+            "display": "list[int]",
+            "representation": "ty-display-not-stable-type-schema"
+          },
+          "resolved_binding_type": {
+            "display": "list[int]",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        },
+        {
+          "annotation": "bool",
+          "default": {
+            "inferred_type": {
+              "display": "Literal[True]",
+              "representation": "ty-display-not-stable-type-schema"
+            },
+            "source": "True",
+            "status": "unevaluated"
+          },
+          "kind": "positional_or_keyword",
+          "name": "flag",
+          "resolved_annotation": {
+            "display": "bool",
+            "representation": "ty-display-not-stable-type-schema"
+          },
+          "resolved_binding_type": {
+            "display": "bool",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        }
+      ],
+      "qualified_name": "defaults",
+      "resolved_callable": {
+        "display": "def defaults(x: tuple[int, str] = ..., items: list[int] = ..., flag: bool = True) -> None",
+        "representation": "ty-display-not-stable-type-schema"
+      },
+      "return": {
+        "annotation": "None",
+        "resolved_type": {
+          "display": "None",
+          "representation": "ty-display-not-stable-type-schema"
+        }
+      },
+      "span": [
+        448,
+        546
+      ]
+    },
+    {
+      "async": false,
+      "decorators": [
+        "overload"
+      ],
+      "parameters": [
+        {
+          "annotation": "int",
+          "default": null,
+          "kind": "positional_or_keyword",
+          "name": "x",
+          "resolved_annotation": {
+            "display": "int",
+            "representation": "ty-display-not-stable-type-schema"
+          },
+          "resolved_binding_type": {
+            "display": "int",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        }
+      ],
+      "qualified_name": "pick",
+      "resolved_callable": {
+        "display": "def pick(x: int) -> int",
+        "representation": "ty-display-not-stable-type-schema"
+      },
+      "return": {
+        "annotation": "int",
+        "resolved_type": {
+          "display": "int",
+          "representation": "ty-display-not-stable-type-schema"
+        }
+      },
+      "span": [
+        548,
+        586
+      ]
+    },
+    {
+      "async": false,
+      "decorators": [
+        "overload"
+      ],
+      "parameters": [
+        {
+          "annotation": "str",
+          "default": null,
+          "kind": "positional_or_keyword",
+          "name": "x",
+          "resolved_annotation": {
+            "display": "str",
+            "representation": "ty-display-not-stable-type-schema"
+          },
+          "resolved_binding_type": {
+            "display": "str",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        }
+      ],
+      "qualified_name": "pick",
+      "resolved_callable": {
+        "display": "Overload[(x: int) -> int, (x: str) -> str]",
+        "representation": "ty-display-not-stable-type-schema"
+      },
+      "return": {
+        "annotation": "str",
+        "resolved_type": {
+          "display": "str",
+          "representation": "ty-display-not-stable-type-schema"
+        }
+      },
+      "span": [
+        587,
+        625
+      ]
+    },
+    {
+      "async": false,
+      "decorators": [],
+      "parameters": [
+        {
+          "annotation": null,
+          "default": null,
+          "kind": "positional_only",
+          "name": "self",
+          "resolved_annotation": null,
+          "resolved_binding_type": {
+            "display": "Self@__init__",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        },
+        {
+          "annotation": "str",
+          "default": null,
+          "kind": "positional_only",
+          "name": "name",
+          "resolved_annotation": {
+            "display": "str",
+            "representation": "ty-display-not-stable-type-schema"
+          },
+          "resolved_binding_type": {
+            "display": "str",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        }
+      ],
+      "qualified_name": "Client.__init__",
+      "resolved_callable": {
+        "display": "def __init__(self, name: str, /) -> None",
+        "representation": "ty-display-not-stable-type-schema"
+      },
+      "return": {
+        "annotation": "None",
+        "resolved_type": {
+          "display": "None",
+          "representation": "ty-display-not-stable-type-schema"
+        }
+      },
+      "span": [
+        645,
+        690
+      ]
+    },
+    {
+      "async": false,
+      "decorators": [],
+      "parameters": [
+        {
+          "annotation": null,
+          "default": null,
+          "kind": "positional_or_keyword",
+          "name": "self",
+          "resolved_annotation": null,
+          "resolved_binding_type": {
+            "display": "Self@fetch",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        },
+        {
+          "annotation": "str",
+          "default": null,
+          "kind": "positional_or_keyword",
+          "name": "key",
+          "resolved_annotation": {
+            "display": "str",
+            "representation": "ty-display-not-stable-type-schema"
+          },
+          "resolved_binding_type": {
+            "display": "str",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        },
+        {
+          "annotation": "int",
+          "default": {
+            "inferred_type": {
+              "display": "Literal[3]",
+              "representation": "ty-display-not-stable-type-schema"
+            },
+            "source": "3",
+            "status": "unevaluated"
+          },
+          "kind": "keyword_only",
+          "name": "retries",
+          "resolved_annotation": {
+            "display": "int",
+            "representation": "ty-display-not-stable-type-schema"
+          },
+          "resolved_binding_type": {
+            "display": "int",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        }
+      ],
+      "qualified_name": "Client.fetch",
+      "resolved_callable": {
+        "display": "def fetch(self, key: str, *, retries: int = 3) -> bytes | None",
+        "representation": "ty-display-not-stable-type-schema"
+      },
+      "return": {
+        "annotation": "Optional[bytes]",
+        "resolved_type": {
+          "display": "bytes | None",
+          "representation": "ty-display-not-stable-type-schema"
+        }
+      },
+      "span": [
+        695,
+        765
+      ]
+    },
+    {
+      "async": false,
+      "decorators": [
+        "staticmethod"
+      ],
+      "parameters": [
+        {
+          "annotation": "bytes",
+          "default": null,
+          "kind": "positional_or_keyword",
+          "name": "raw",
+          "resolved_annotation": {
+            "display": "bytes",
+            "representation": "ty-display-not-stable-type-schema"
+          },
+          "resolved_binding_type": {
+            "display": "bytes",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        }
+      ],
+      "qualified_name": "Client.parse",
+      "resolved_callable": {
+        "display": "Unknown",
+        "representation": "ty-display-not-stable-type-schema"
+      },
+      "return": {
+        "annotation": "str",
+        "resolved_type": {
+          "display": "str",
+          "representation": "ty-display-not-stable-type-schema"
+        }
+      },
+      "span": [
+        770,
+        821
+      ]
+    },
+    {
+      "async": false,
+      "decorators": [
+        "classmethod"
+      ],
+      "parameters": [
+        {
+          "annotation": null,
+          "default": null,
+          "kind": "positional_or_keyword",
+          "name": "cls",
+          "resolved_annotation": null,
+          "resolved_binding_type": {
+            "display": "Self@create",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        },
+        {
+          "annotation": "str",
+          "default": null,
+          "kind": "positional_or_keyword",
+          "name": "name",
+          "resolved_annotation": {
+            "display": "str",
+            "representation": "ty-display-not-stable-type-schema"
+          },
+          "resolved_binding_type": {
+            "display": "str",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        }
+      ],
+      "qualified_name": "Client.create",
+      "resolved_callable": {
+        "display": "Unknown",
+        "representation": "ty-display-not-stable-type-schema"
+      },
+      "return": {
+        "annotation": "\"Client\"",
+        "resolved_type": {
+          "display": "Client",
+          "representation": "ty-display-not-stable-type-schema"
+        }
+      },
+      "span": [
+        826,
+        886
+      ]
+    },
+    {
+      "async": true,
+      "decorators": [],
+      "parameters": [
+        {
+          "annotation": "int",
+          "default": null,
+          "kind": "positional_or_keyword",
+          "name": "value",
+          "resolved_annotation": {
+            "display": "int",
+            "representation": "ty-display-not-stable-type-schema"
+          },
+          "resolved_binding_type": {
+            "display": "int",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        }
+      ],
+      "qualified_name": "later",
+      "resolved_callable": {
+        "display": "def later(value: int) -> CoroutineType[Any, Any, str]",
+        "representation": "ty-display-not-stable-type-schema"
+      },
+      "return": {
+        "annotation": "str",
+        "resolved_type": {
+          "display": "str",
+          "representation": "ty-display-not-stable-type-schema"
+        }
+      },
+      "span": [
+        888,
+        927
+      ]
+    }
+  ],
+  "limitations": [
+    "Resolved types are display strings, not a structural type algebra.",
+    "Defaults are source expressions, never evaluated.",
+    "Overloads are separate source declarations, not a resolved overload set.",
+    "Exports, re-exports, inherited members and bridge compatibility are not computed."
+  ],
+  "path": "experiments/1016-pyi-signatures/fixtures/surface.pyi",
+  "schema": 1,
+  "source_sha256": "4d23fca9166c49ff5f2cddac1374dea258c40d6d537217830e994c9000b3e3ce",
+  "status": "partial",
+  "unsupported": []
+}

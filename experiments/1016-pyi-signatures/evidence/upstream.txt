@@ -1,0 +1,536 @@
+$ git -C /Users/runyaga/dev/monty show v1.6.0:Cargo.toml
+revision=3f89dcbf82071896efb5e3ded507db4191e8d829
+74: monty-typeshed = { path = "crates/monty-typeshed", version = "=1.6.0" }
+75: # ruff, ty and related crates
+76: ruff_python_parser = "0.0.14"
+77: ruff_python_stdlib = "0.0.14"
+78: ruff_python_ast = "0.0.14"
+79: ruff_python_codegen = "0.0.14"
+80: ruff_source_file = "0.0.14"
+81: ruff_text_size = "0.0.14"
+82: ruff_db = { version = "0.0.14", features = ["serde"] }
+83: ty_python_semantic = "0.0.14"
+84: ty_python_core = "0.0.14"
+85: ty_module_resolver = "0.0.14"
+86: ty_vendored = "0.0.14"
+87: # salsa version matches the version ruff uses
+88: salsa = { version = "0.28.2", default-features = false, features = [
+89:     "compact_str",
+90:     "macros",
+91:     "salsa_unstable",
+92:     "inventory",
+93: ] }
+94: # Unicode general-category lookup, for CPython-compatible `str.isprintable`
+95: # (which drives `repr` escaping of non-printable code points). Pure generated
+96: # data, no unsafe; its Unicode version may lag CPython's, affecting only
+97: # recently (re)assigned code points.
+98: unicode-general-category = "1"
+99: # Linear-time substring search over `[u8]`, which std only provides for `str`.
+100: # Already linked transitively via ruff/fancy-regex; this just names it directly.
+101: memchr = "2.7"
+102: # bigint and related crates
+$ git -C /Users/runyaga/dev/monty show v1.6.0:crates/monty-type-checking/src/lib.rs
+revision=3f89dcbf82071896efb5e3ded507db4191e8d829
+1: #![doc = include_str!("../README.md")]
+2: 
+3: mod db;
+4: mod imports;
+5: mod type_check;
+6: 
+7: pub use crate::{
+8:     imports::{ImportedModule, SnippetImports, scan_imports},
+9:     type_check::{SourceFile, TypeCheckContext, TypeChecker, TypeCheckingDiagnostics},
+10: };
+$ git -C /Users/runyaga/dev/monty show v1.6.0:crates/monty-type-checking/src/db.rs
+revision=3f89dcbf82071896efb5e3ded507db4191e8d829
+30: ///
+31: /// Each `MemoryDb` owns a unique Salsa storage. It must never be cloned or shared
+32: /// with another live handle because Salsa setters require
+33: /// exclusive access to the underlying `Arc<Zalsa>`. `MemoryDb` therefore deliberately
+34: /// does not implement `Clone`; the only `Db::dyn_clone` requirement is satisfied by a
+35: /// panicking implementation, since that hook is reached only by ty's autofix pipeline
+36: /// — a code path monty never drives.
+37: #[salsa::db]
+38: pub(crate) struct MemoryDb {
+39:     storage: salsa::Storage<Self>,
+40:     files: Files,
+41:     system: TestSystem,
+42:     vendored: VendoredFileSystem,
+43:     rule_selection: Arc<RuleSelection>,
+44:     analysis_settings: Arc<AnalysisSettings>,
+45:     program_settings: ProgramSettings,
+46: }
+47: 
+48: impl fmt::Debug for MemoryDb {
+62: ///
+63: /// Every public `SourceFile.path` is mapped under `/`, including nested paths such
+64: /// as `pkg/main.py`. The files and directories are released with the database.
+65: pub(crate) const SRC_ROOT: &str = "/";
+66: 
+67: impl Default for MemoryDb {
+68:     /// Create a fresh database wired up for type checking under `SRC_ROOT`.
+69:     ///
+70:     /// Registers `SRC_ROOT` as a Salsa-tracked project root and installs the
+71:     /// `Program` settings needed by `check_file_unwrap`. Returning a db without this
+72:     /// setup would unwrap-panic the first time `check_file_unwrap` is called, so this
+73:     /// constructor is the only sanctioned way to build a `MemoryDb`.
+74:     fn default() -> Self {
+75:         let src_root = SystemPathBuf::from(SRC_ROOT);
+76:         // Typeshed and the lint registry outlive every session; the database and its caches do not.
+77:         let vendored = allocate_into_baseline(monty_typeshed::file_system).clone();
+78:         let lint_registry = allocate_into_baseline(default_lint_registry);
+79: 
+80:         let mut db = Self {
+81:             storage: salsa::Storage::new(None),
+82:             system: TestSystem::default(),
+83:             program_settings: ProgramSettings::empty(&vendored),
+84:             vendored,
+85:             files: Files::default(),
+86:             rule_selection: Arc::new(RuleSelection::from_registry(lint_registry)),
+87:             analysis_settings: AnalysisSettings::default().into(),
+88:         };
+89: 
+90:         db.files().try_add_root(&db, &src_root, FileRootKind::Project);
+91: 
+92:         let search_paths = SearchPathSettings::new(vec![src_root.to_path_buf()])
+93:             .to_search_paths(db.system(), db.vendored(), &FallibleStrategy)
+94:             .expect("vendored typeshed search paths always resolve");
+95: 
+96:         search_paths.try_register_static_roots(&db);
+97:         db.program_settings = ProgramSettings {
+98:             python_version: PythonVersionWithSource {
+99:                 version: PythonVersion::PY314,
+100:                 source: PythonVersionSource::default(),
+101:             },
+102:             python_platform: PythonPlatform::default(),
+103:             search_paths,
+104:         };
+105: 
+106:         db
+107:     }
+108: }
+109: 
+110: /// Database access needed to intern the configured program once.
+111: #[salsa::db]
+112: trait ProgramDb: Db {
+$ git -C /Users/runyaga/dev/monty show v1.6.0:crates/monty-type-checking/src/type_check.rs
+revision=3f89dcbf82071896efb5e3ded507db4191e8d829
+55: impl TypeChecker {
+56:     /// Type check some python source code, checking if it's valid to run with monty.
+57:     ///
+58:     /// # Arguments
+59:     /// * `python_source` - The python source code to type check.
+60:     /// * `stubs_file` - Optional stubs file to use for type checking.
+61:     /// * `config` - Configuration for the type checking diagnostics.
+62:     ///
+63:     /// # Returns
+64:     /// * `Ok(None)` - If there are no typing errors.
+65:     /// * `Ok(Some(string))` - If there are typing errors.
+66:     /// * `Err(String)` - If there was an unexpected/internal error during type checking, or the
+67:     ///   script path names the stubs file.
+68:     pub fn run<'a>(
+69:         &'a mut self,
+70:         python_source: &SourceFile<'_>,
+71:         stubs_file: Option<&SourceFile<'_>>,
+72:         config: TypeCheckingConfig,
+73:     ) -> Result<Option<TypeCheckingDiagnostics<'a>>, String> {
+74:         let context = TypeCheckContext {
+75:             stubs: stubs_file,
+76:             ..TypeCheckContext::default()
+77:         };
+78:         self.run_with(python_source, &context, config)
+79:     }
+80: 
+81:     /// [`run`](Self::run) with host module stubs and committed imports.
+82:     /// The prelude precedes the stubs' star import so later bindings shadow imports as at runtime.
+83:     /// Diagnostics use the snippet's original line numbers.
+84:     pub fn run_with<'a>(
+85:         &'a mut self,
+86:         python_source: &SourceFile<'_>,
+87:         context: &TypeCheckContext<'_>,
+88:         config: TypeCheckingConfig,
+89:     ) -> Result<Option<TypeCheckingDiagnostics<'a>>, String> {
+90:         let src_root = SystemPathBuf::from(SRC_ROOT);
+91:         let main_path = src_root.join(python_source.path);
+92:         let main_source = python_source.source_code;
+93: 
+94:         for (path, source) in stub_files(context.module_stubs)? {
+95:             self.write_root_file(&src_root.join(path), source)?;
+96:         }
+97: 
+98:         let mut prefix = context.prelude.to_owned();
+99:         if !prefix.is_empty() && !prefix.ends_with('\n') {
+100:             prefix.push('\n');
+101:         }
+102:         if let Some(stubs_file) = context.stubs {
+103:             let stubs_path = src_root.join(stubs_file.path);
+104:             let stubs = self.write_root_file(&stubs_path, stubs_file.source_code)?;
+180:     }
+181: 
+182:     /// Force a fresh Salsa revision for `path` and its ancestor directories.
+183:     ///
+184:     /// `write_file` derives the revision from an mtime, and wasm's clock only
+185:     /// ticks once a millisecond, so two writes to one path can share a revision
+186:     /// and the second becomes invisible. Directories need it too — module
+187:     /// resolution keys off them when later feeds add module stubs.
+188:     fn bump_revisions(&mut self, path: &SystemPath) {
+189:         let mut files = Vec::new();
+190:         let mut current = Some(path);
+191:         while let Some(path) = current {
+192:             if let Some(file) = self.db.files().try_system(&self.db, path) {
+193:                 files.push(file);
+194:             }
+195:             current = path.parent();
+196:         }
+197:         self.next_revision = self.next_revision.wrapping_add(1);
+198:         for file in files {
+199:             file.set_revision(&mut self.db)
+200:                 .to(FileRevision::new(self.next_revision));
+201:         }
+202:     }
+$ git -C /Users/runyaga/dev/monty show v1.6.0:crates/monty-typeshed/src/lib.rs
+revision=3f89dcbf82071896efb5e3ded507db4191e8d829
+1: #![doc = include_str!("../README.md")]
+2: 
+3: use std::sync::LazyLock;
+4: 
+5: use ruff_db::vendored::VendoredFileSystem;
+6: 
+7: /// The source commit of the vendored typeshed.
+8: pub const SOURCE_COMMIT: &str = include_str!("../vendor/typeshed/source_commit.txt").trim_ascii_end();
+9: 
+10: // The file path here is hardcoded in this crate's `build.rs` script.
+11: // Luckily this crate will fail to build if this file isn't available at build time.
+12: static TYPESHED_ZIP_BYTES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/zipped_typeshed.zip"));
+13: 
+14: #[must_use]
+15: pub fn file_system() -> &'static VendoredFileSystem {
+16:     static VENDORED_TYPESHED_STUBS: LazyLock<VendoredFileSystem> =
+17:         LazyLock::new(|| VendoredFileSystem::new_static(TYPESHED_ZIP_BYTES).unwrap());
+18:     &VENDORED_TYPESHED_STUBS
+19: }
+20: 
+21: #[cfg(test)]
+22: mod tests {
+23:     use std::io::{self, Read};
+24: 
+25:     use super::*;
+26: 
+27:     #[test]
+28:     fn test_commit() {
+29:         assert_eq!(SOURCE_COMMIT.len(), 40);
+30:     }
+31: 
+32:     #[test]
+33:     fn typeshed_zip_created_at_build_time() {
+34:         let mut typeshed_zip_archive = zip::ZipArchive::new(io::Cursor::new(TYPESHED_ZIP_BYTES)).unwrap();
+35: 
+36:         let mut builtins_stub = typeshed_zip_archive.by_name("stdlib/builtins.pyi").unwrap();
+37:         assert!(builtins_stub.is_file());
+38: 
+39:         let mut builtins_source = String::new();
+40:         builtins_stub.read_to_string(&mut builtins_source).unwrap();
+41: 
+42:         assert!(builtins_source.contains("class int:"));
+43:     }
+44: 
+45:     #[test]
+46:     fn typeshed_versions_file_exists() {
+47:         let mut typeshed_zip_archive = zip::ZipArchive::new(io::Cursor::new(TYPESHED_ZIP_BYTES)).unwrap();
+48: 
+49:         let mut versions_file = typeshed_zip_archive.by_name("stdlib/VERSIONS").unwrap();
+50:         assert!(versions_file.is_file());
+51: 
+52:         let mut versions_content = String::new();
+53:         versions_file.read_to_string(&mut versions_content).unwrap();
+54: 
+55:         // VERSIONS file should contain module version info like "builtins: 3.0-"
+56:         assert!(versions_content.contains("builtins:"));
+57:     }
+58: }
+$ git -C /Users/runyaga/dev/monty show v1.6.0:crates/monty-typeshed/vendor/typeshed/stdlib/builtins.pyi
+Search: ^class (staticmethod|classmethod)\b
+Matches: 0
+122:     @classmethod
+167:     @classmethod
+209:         @classmethod
+221:         @classmethod
+301:     @classmethod
+355:         @classmethod
+394:         @classmethod
+550:     @staticmethod
+553:     @staticmethod
+556:     @staticmethod
+686:         @classmethod
+689:         @classmethod
+692:     @staticmethod
+905:     @classmethod
+908:     @classmethod
+$ git -C /Users/runyaga/dev/monty show v1.7.0:Cargo.toml
+revision=46a2daa8a6273216bd3969d23576bfcfa998b460
+74: monty-fs = { path = "crates/monty-fs", version = "=1.7.0" }
+75: monty-macros = { path = "crates/monty-macros", version = "=1.7.0" }
+76: monty-proto = { path = "crates/monty-proto", version = "=1.7.0" }
+77: monty-pool = { path = "crates/monty-pool", version = "=1.7.0" }
+78: monty-type-checking = { path = "crates/monty-type-checking", version = "=1.7.0" }
+79: monty-typeshed = { path = "crates/monty-typeshed", version = "=1.7.0" }
+80: # ruff, ty and related crates
+81: # TODO: we might wish to remove stacker and have custom protections against
+82: # stack overflow which don't rely on stack manipulation. (e.g. by limiting
+83: # parse recursion.)
+84: ruff_python_parser = { version = "0.0.21", features = ["stacker"] }
+85: ruff_python_stdlib = "0.0.21"
+86: ruff_python_ast = "0.0.21"
+87: ruff_python_codegen = "0.0.21"
+88: ruff_source_file = "0.0.21"
+89: ruff_text_size = "0.0.21"
+90: ruff_db = { version = "0.0.21", features = ["serde"] }
+91: ty_python_semantic = "0.0.21"
+92: ty_python_core = "0.0.21"
+93: ty_module_resolver = "0.0.21"
+94: # Match the Salsa version used by Ruff and ty.
+95: salsa = { version = "0.28.5", default-features = false, features = [
+96:     "compact_str",
+97:     "macros",
+98:     "salsa_unstable",
+99:     "inventory",
+100: ] }
+101: # Unicode general-category lookup, for CPython-compatible `str.isprintable`
+102: # (which drives `repr` escaping of non-printable code points). Pure generated
+$ git -C /Users/runyaga/dev/monty show v1.7.0:crates/monty-type-checking/src/lib.rs
+revision=46a2daa8a6273216bd3969d23576bfcfa998b460
+1: #![doc = include_str!("../README.md")]
+2: 
+3: mod db;
+4: mod imports;
+5: mod type_check;
+6: 
+7: pub use crate::{
+8:     imports::{ImportedModule, SnippetImports, scan_imports},
+9:     type_check::{SourceFile, TypeCheckContext, TypeChecker, TypeCheckingDiagnostics},
+10: };
+$ git -C /Users/runyaga/dev/monty show v1.7.0:crates/monty-type-checking/src/db.rs
+revision=46a2daa8a6273216bd3969d23576bfcfa998b460
+30: ///
+31: /// Each `MemoryDb` owns a unique Salsa storage. It must never be cloned or shared
+32: /// with another live handle because Salsa setters require
+33: /// exclusive access to the underlying `Arc<Zalsa>`. `MemoryDb` therefore deliberately
+34: /// does not implement `Clone`; the only `Db::dyn_clone` requirement is satisfied by a
+35: /// panicking implementation, since that hook is reached only by ty's autofix pipeline
+36: /// — a code path monty never drives.
+37: #[salsa::db]
+38: pub(crate) struct MemoryDb {
+39:     storage: salsa::Storage<Self>,
+40:     files: Files,
+41:     system: TestSystem,
+42:     vendored: VendoredFileSystem,
+43:     rule_selection: Arc<RuleSelection>,
+44:     analysis_settings: Arc<AnalysisSettings>,
+45:     program_settings: ProgramSettings,
+46: }
+47: 
+48: impl fmt::Debug for MemoryDb {
+62: ///
+63: /// Every public `SourceFile.path` is mapped under `/`, including nested paths such
+64: /// as `pkg/main.py`. The files and directories are released with the database.
+65: pub(crate) const SRC_ROOT: &str = "/";
+66: 
+67: impl Default for MemoryDb {
+68:     /// Create a fresh database wired up for type checking under `SRC_ROOT`.
+69:     ///
+70:     /// Registers `SRC_ROOT` as a Salsa-tracked project root and installs the
+71:     /// `Program` settings needed by `check_file_unwrap`. Returning a db without this
+72:     /// setup would unwrap-panic the first time `check_file_unwrap` is called, so this
+73:     /// constructor is the only sanctioned way to build a `MemoryDb`.
+74:     fn default() -> Self {
+75:         let src_root = SystemPathBuf::from(SRC_ROOT);
+76:         // Typeshed and the lint registry outlive every session; the database and its caches do not.
+77:         let vendored = allocate_into_baseline(monty_typeshed::file_system).clone();
+78:         let lint_registry = allocate_into_baseline(default_lint_registry);
+79: 
+80:         let mut db = Self {
+81:             storage: salsa::Storage::new(None),
+82:             system: TestSystem::default(),
+83:             program_settings: ProgramSettings::empty(&vendored),
+84:             vendored,
+85:             files: Files::default(),
+86:             rule_selection: Arc::new(RuleSelection::from_registry(lint_registry)),
+87:             analysis_settings: AnalysisSettings::default().into(),
+88:         };
+89: 
+90:         db.files().try_add_root(&db, &src_root, FileRootKind::Project);
+91: 
+92:         let search_paths = SearchPathSettings::new(vec![src_root.to_path_buf()])
+93:             .to_search_paths(db.system(), db.vendored(), &FallibleStrategy)
+94:             .expect("vendored typeshed search paths always resolve");
+95: 
+96:         search_paths.try_register_static_roots(&db);
+97:         db.program_settings = ProgramSettings {
+98:             python_version: PythonVersionWithSource {
+99:                 version: PythonVersion::PY314,
+100:                 source: PythonVersionSource::default(),
+101:             },
+102:             python_platform: PythonPlatform::default(),
+103:             search_paths,
+104:             python_environment: Ok(None),
+105:         };
+106: 
+107:         db
+108:     }
+109: }
+110: 
+111: /// Database access needed to intern the configured program once.
+112: #[salsa::db]
+$ git -C /Users/runyaga/dev/monty show v1.7.0:crates/monty-type-checking/src/type_check.rs
+revision=46a2daa8a6273216bd3969d23576bfcfa998b460
+55: }
+56: 
+57: #[derive(Debug, Default)]
+58: pub struct TypeChecker {
+59:     db: MemoryDb,
+60:     next_revision: u128,
+61: }
+62: 
+63: impl TypeChecker {
+64:     /// Type check some python source code, checking if it's valid to run with monty.
+65:     ///
+66:     /// # Arguments
+67:     /// * `python_source` - The python source code to type check.
+68:     /// * `stubs_file` - Optional stubs file to use for type checking.
+69:     /// * `config` - Configuration for the type checking diagnostics.
+70:     ///
+71:     /// # Returns
+72:     /// * `Ok(None)` - If there are no typing errors.
+73:     /// * `Ok(Some(string))` - If there are typing errors.
+74:     /// * `Err(String)` - If there was an unexpected/internal error during type checking, or the
+75:     ///   script path names the stubs file.
+76:     pub fn run<'a>(
+77:         &'a mut self,
+78:         python_source: &SourceFile<'_>,
+79:         stubs_file: Option<&SourceFile<'_>>,
+80:         config: TypeCheckingConfig,
+81:     ) -> Result<Option<TypeCheckingDiagnostics<'a>>, String> {
+82:         let context = TypeCheckContext {
+83:             stubs: stubs_file,
+84:             ..TypeCheckContext::default()
+85:         };
+86:         self.run_with(python_source, &context, config)
+87:     }
+88: 
+89:     /// Type checks a snippet touching every builtin, so the database already holds what any later check resolves.
+90:     ///
+91:     /// Use it to build a checker ahead of a session; it adds roughly 6 MiB to the checker.
+92:     /// The snippet is written under a path no import can name, so it stays invisible to checked code.
+93:     /// `Err` means the snippet no longer type-checks clean against the stubs; the checker is still usable.
+94:     pub fn warm_up(&mut self) -> Result<(), String> {
+95:         let source = SourceFile::new(WARM_UP_SOURCE, WARM_UP_PATH);
+96:         match self.run(&source, None, TypeCheckingConfig::default())? {
+97:             None => Ok(()),
+98:             Some(diagnostics) => Err(diagnostics.to_string()),
+99:         }
+100:     }
+101: 
+102:     /// [`run`](Self::run) with host module stubs and committed imports.
+103:     /// The prelude precedes the stubs' star import so later bindings shadow imports as at runtime.
+104:     /// Diagnostics use the snippet's original line numbers.
+180:                         }
+181:                     }
+182:                 }
+183:             }
+184:             // Sort diagnostics by line number
+185:             diagnostics.sort_by(|a, b| a.rendering_sort_key(&self.db).cmp(&b.rendering_sort_key(&self.db)));
+186: 
+187:             Ok(Some(TypeCheckingDiagnostics {
+188:                 diagnostics,
+189:                 type_checker: self,
+190:                 config,
+191:             }))
+192:         }
+193:     }
+194: 
+195:     /// Write a source file and invalidate cached queries for its path.
+196:     fn write_root_file(&mut self, path: &SystemPathBuf, source: &str) -> Result<File, String> {
+197:         self.db.write_file(path, source).map_err(to_string)?;
+198:         self.bump_revisions(path);
+199: 
+200:         system_path_to_file(&self.db, path).map_err(to_string)
+201:     }
+202: 
+$ git -C /Users/runyaga/dev/monty show v1.7.0:crates/monty-typeshed/src/lib.rs
+revision=46a2daa8a6273216bd3969d23576bfcfa998b460
+1: #![doc = include_str!("../README.md")]
+2: 
+3: use std::sync::LazyLock;
+4: 
+5: use ruff_db::vendored::VendoredFileSystem;
+6: 
+7: /// The source commit of the vendored typeshed.
+8: pub const SOURCE_COMMIT: &str = include_str!("../vendor/typeshed/source_commit.txt").trim_ascii_end();
+9: 
+10: // The file path here is hardcoded in this crate's `build.rs` script.
+11: // Luckily this crate will fail to build if this file isn't available at build time.
+12: static TYPESHED_ZIP_BYTES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/zipped_typeshed.zip"));
+13: 
+14: #[must_use]
+15: pub fn file_system() -> &'static VendoredFileSystem {
+16:     static VENDORED_TYPESHED_STUBS: LazyLock<VendoredFileSystem> =
+17:         LazyLock::new(|| VendoredFileSystem::new_static(TYPESHED_ZIP_BYTES).unwrap());
+18:     &VENDORED_TYPESHED_STUBS
+19: }
+20: 
+21: #[cfg(test)]
+22: mod tests {
+23:     use std::io::{self, Read};
+24: 
+25:     use super::*;
+26: 
+27:     #[test]
+28:     fn test_commit() {
+29:         assert_eq!(SOURCE_COMMIT.len(), 40);
+30:     }
+31: 
+32:     #[test]
+33:     fn typeshed_zip_created_at_build_time() {
+34:         let mut typeshed_zip_archive = zip::ZipArchive::new(io::Cursor::new(TYPESHED_ZIP_BYTES)).unwrap();
+35: 
+36:         let mut builtins_stub = typeshed_zip_archive.by_name("stdlib/builtins.pyi").unwrap();
+37:         assert!(builtins_stub.is_file());
+38: 
+39:         let mut builtins_source = String::new();
+40:         builtins_stub.read_to_string(&mut builtins_source).unwrap();
+41: 
+42:         assert!(builtins_source.contains("class int:"));
+43:     }
+44: 
+45:     #[test]
+46:     fn typeshed_versions_file_exists() {
+47:         let mut typeshed_zip_archive = zip::ZipArchive::new(io::Cursor::new(TYPESHED_ZIP_BYTES)).unwrap();
+48: 
+49:         let mut versions_file = typeshed_zip_archive.by_name("stdlib/VERSIONS").unwrap();
+50:         assert!(versions_file.is_file());
+51: 
+52:         let mut versions_content = String::new();
+53:         versions_file.read_to_string(&mut versions_content).unwrap();
+54: 
+55:         // VERSIONS file should contain module version info like "builtins: 3.0-"
+56:         assert!(versions_content.contains("builtins:"));
+57:     }
+58: }
+$ git -C /Users/runyaga/dev/monty show v1.7.0:crates/monty-typeshed/vendor/typeshed/stdlib/builtins.pyi
+Search: ^class (staticmethod|classmethod)\b
+Matches: 0
+124:     @classmethod
+169:     @classmethod
+211:         @classmethod
+223:         @classmethod
+303:     @classmethod
+357:         @classmethod
+396:         @classmethod
+552:     @staticmethod
+555:     @staticmethod
+558:     @staticmethod
+688:         @classmethod
+691:         @classmethod
+694:     @staticmethod
+907:     @classmethod
+910:     @classmethod

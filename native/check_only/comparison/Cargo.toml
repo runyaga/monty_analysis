@@ -23,3 +23,6 @@ serde_json = "1"
 [profile.release]
 debug = 0
 strip = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("checker16"))'] }

@@ -1,0 +1,2 @@
+crypto: hook directories=0
+check_only_install: hook directories=0

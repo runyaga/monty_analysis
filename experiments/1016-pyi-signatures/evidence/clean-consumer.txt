@@ -1,0 +1,2 @@
+Clean copy at /var/folders/np/1bncmd4s59g9d267ywt9fzzm0000gn/T/1016-clean-consumer-wlogihju
+Dependency resolution, hook scan and AOT compilation passed.

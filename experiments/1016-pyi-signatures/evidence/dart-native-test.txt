@@ -1,0 +1,3 @@
+00:00 +0: loading test/native_checker_test.dart
+00:00 +0: bridge checks types and stubs without executing Python
+00:01 +1: All tests passed!

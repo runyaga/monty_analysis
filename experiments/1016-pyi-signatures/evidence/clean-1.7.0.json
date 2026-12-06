@@ -1,0 +1,76 @@
+{
+  "capability_profile": "experimental-syntax-and-ty-display",
+  "checker_revision": "46a2daa8a6273216bd3969d23576bfcfa998b460",
+  "checker_version": "1.7.0",
+  "diagnostics": [],
+  "functions": [
+    {
+      "async": false,
+      "decorators": [],
+      "parameters": [
+        {
+          "annotation": "int",
+          "default": null,
+          "kind": "positional_only",
+          "name": "value",
+          "resolved_annotation": {
+            "display": "int",
+            "representation": "ty-display-not-stable-type-schema"
+          },
+          "resolved_binding_type": {
+            "display": "int",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        },
+        {
+          "annotation": "float",
+          "default": {
+            "inferred_type": {
+              "display": "float*",
+              "representation": "ty-display-not-stable-type-schema"
+            },
+            "source": "1.0",
+            "status": "unevaluated"
+          },
+          "kind": "keyword_only",
+          "name": "scale",
+          "resolved_annotation": {
+            "display": "float",
+            "representation": "ty-display-not-stable-type-schema"
+          },
+          "resolved_binding_type": {
+            "display": "float",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        }
+      ],
+      "qualified_name": "identity",
+      "resolved_callable": {
+        "display": "def identity(value: int, /, *, scale: float = ...) -> int",
+        "representation": "ty-display-not-stable-type-schema"
+      },
+      "return": {
+        "annotation": "int",
+        "resolved_type": {
+          "display": "int",
+          "representation": "ty-display-not-stable-type-schema"
+        }
+      },
+      "span": [
+        0,
+        62
+      ]
+    }
+  ],
+  "limitations": [
+    "Resolved types are display strings, not a structural type algebra.",
+    "Defaults are source expressions, never evaluated.",
+    "Overloads are separate source declarations, not a resolved overload set.",
+    "Exports, re-exports, inherited members and bridge compatibility are not computed."
+  ],
+  "path": "experiments/1016-pyi-signatures/fixtures/clean.pyi",
+  "schema": 1,
+  "source_sha256": "d7ca446f70e984ef16ae21cd7b72f9c67225d9645ed1995f568d7dd8ab57c308",
+  "status": "extracted",
+  "unsupported": []
+}

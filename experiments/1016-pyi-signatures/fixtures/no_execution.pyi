@@ -1,0 +1,3 @@
+def dangerous(x: int = __import__("pathlib").Path("/tmp/1016-pyi-executed").write_text("bad")) -> str: ...
+
+raise RuntimeError("THIS FILE MUST NEVER RUN")

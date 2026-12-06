@@ -1,0 +1,114 @@
+{
+  "capability_profile": "experimental-syntax-and-ty-display",
+  "checker_revision": "3f89dcbf82071896efb5e3ded507db4191e8d829",
+  "checker_version": "1.6.0",
+  "diagnostics": [
+    {
+      "id": "unresolved-import",
+      "message": "Cannot resolve imported module `missing_dependency`",
+      "severity": "Error",
+      "span": [
+        5,
+        23
+      ]
+    },
+    {
+      "id": "unresolved-reference",
+      "message": "Name `factory` used when not defined",
+      "severity": "Error",
+      "span": [
+        98,
+        105
+      ]
+    }
+  ],
+  "functions": [
+    {
+      "async": false,
+      "decorators": [],
+      "parameters": [
+        {
+          "annotation": "Missing",
+          "default": null,
+          "kind": "positional_or_keyword",
+          "name": "x",
+          "resolved_annotation": {
+            "display": "Unknown",
+            "representation": "ty-display-not-stable-type-schema"
+          },
+          "resolved_binding_type": {
+            "display": "Unknown",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        },
+        {
+          "annotation": "Any",
+          "default": null,
+          "kind": "positional_or_keyword",
+          "name": "y",
+          "resolved_annotation": {
+            "display": "Any",
+            "representation": "ty-display-not-stable-type-schema"
+          },
+          "resolved_binding_type": {
+            "display": "Any",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        },
+        {
+          "annotation": null,
+          "default": {
+            "inferred_type": {
+              "display": "Unknown",
+              "representation": "ty-display-not-stable-type-schema"
+            },
+            "source": "factory()",
+            "status": "unevaluated"
+          },
+          "kind": "positional_or_keyword",
+          "name": "z",
+          "resolved_annotation": null,
+          "resolved_binding_type": {
+            "display": "Unknown",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        }
+      ],
+      "qualified_name": "opaque",
+      "resolved_callable": {
+        "display": "def opaque(x: Unknown, y: Any, z=...) -> Unknown",
+        "representation": "ty-display-not-stable-type-schema"
+      },
+      "return": {
+        "annotation": "Missing",
+        "resolved_type": {
+          "display": "Unknown",
+          "representation": "ty-display-not-stable-type-schema"
+        }
+      },
+      "span": [
+        63,
+        124
+      ]
+    }
+  ],
+  "limitations": [
+    "Resolved types are display strings, not a structural type algebra.",
+    "Defaults are source expressions, never evaluated.",
+    "Overloads are separate source declarations, not a resolved overload set.",
+    "Exports, re-exports, inherited members and bridge compatibility are not computed."
+  ],
+  "path": "experiments/1016-pyi-signatures/fixtures/refusals.pyi",
+  "schema": 1,
+  "source_sha256": "871bed01017df931e3c20d6f2a38e176933d974d2698a5ea777519869098bdf7",
+  "status": "partial",
+  "unsupported": [
+    {
+      "reason": "declarations under this statement are not exported",
+      "span": [
+        126,
+        174
+      ]
+    }
+  ]
+}

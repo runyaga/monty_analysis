@@ -1,0 +1,55 @@
+# Explicit check-only installer
+
+This standalone Dart package installs and launches a verified host executable.
+The dependency graph contains `crypto` and the Dart SDK. It contains no build hooks.
+The runtime package has no dependency on this tool.
+
+Run from the repository root after provisioning a prebuilt asset:
+
+```sh
+cd tool/check_only_install
+dart --suppress-analytics pub get --offline
+dart --suppress-analytics pub deps
+dart --suppress-analytics run test/hook_graph.dart
+cd ../..
+dart --suppress-analytics run tool/check_only_install/bin/check_only_install.dart \
+  --manifest native/check_only/assets.json \
+  --cache /tmp/check-only-cache -- \
+  signatures experiments/1016-pyi-signatures/fixtures/surface.pyi
+```
+
+The installer needs no Rust or Python installation. A producer builds the binary separately.
+`native/check_only/assets.json` locates ignored local assets. It does not establish published release availability.
+
+The trusted manifest uses schema 1 and an `assets` map keyed by host platform.
+Each entry requires `sha256`, `checker_version`, `checker_revision`, and either `url` or `path`.
+Paths resolve against the manifest file. A URL supports HTTPS, local files, or HTTP on loopback.
+HTTP on loopback supports development tests. Redirects fail explicitly.
+The manifest itself needs a trusted distribution channel. A checksum does not authenticate its publisher.
+
+The cache key includes the platform and full digest.
+The installer verifies fresh files before installation and cached files before each launch.
+A corrupt cache fails explicitly. Missing platforms and missing hashes also fail.
+The launcher checks the worker's response schema and Monty pin before forwarding stdout.
+It preserves the worker's exit code. Installer failures use exit code 2.
+The installer forwards stdin when the worker receives no arguments.
+
+An AOT launcher also works:
+
+```sh
+cd tool/check_only_install
+dart --suppress-analytics compile exe bin/check_only_install.dart -o /tmp/check-only-install
+```
+
+Tests use an actual prebuilt worker:
+
+```sh
+python3 tool/check_only_install/test/install_test.py native/check_only/target/release/monty-check-only
+INSTALLER_EXE=/tmp/check-only-install python3 tool/check_only_install/test/install_test.py \
+  native/check_only/target/release/monty-check-only
+INSTALL_TEST_HTTP=1 python3 tool/check_only_install/test/install_test.py \
+  native/check_only/target/release/monty-check-only
+```
+
+The HTTP test requires permission to bind a loopback socket.
+Only macOS arm64 installation has measured evidence in this experiment.

@@ -20,7 +20,7 @@
       "target": "aarch64-apple-darwin",
       "checker_version": "1.7.0",
       "checker_revision": "46a2daa8a6273216bd3969d23576bfcfa998b460",
-      "sha256": "17186d7072cd7702ca44737fc39ef5a9ebaa6797edde43b70945108b6f2828a0"
+      "sha256": "9c1584e2355c01fa37970eb5812a300042a2125e511e120899462ee8d801e264"
     },
     "windows-x64": {
       "path": "assets/windows-x64/monty-check-only.exe",

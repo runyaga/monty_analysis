@@ -12,9 +12,22 @@ checker15 = []
 [dependencies]
 monty-type-checking = { git = "https://github.com/pydantic/monty", rev = "46a2daa8a6273216bd3969d23576bfcfa998b460" }
 monty-types = { git = "https://github.com/pydantic/monty", rev = "46a2daa8a6273216bd3969d23576bfcfa998b460" }
+monty-typeshed = { git = "https://github.com/pydantic/monty", rev = "46a2daa8a6273216bd3969d23576bfcfa998b460" }
+ruff_python_ast = "=0.0.21"
+ruff_python_parser = "=0.0.21"
+ruff_text_size = "=0.0.21"
+ruff_db = { version = "=0.0.21", features = ["serde"] }
+ty_python_semantic = "=0.0.21"
+ty_python_core = "=0.0.21"
+ty_module_resolver = "=0.0.21"
+salsa = { version = "=0.28.5", default-features = false, features = ["inventory", "macros", "salsa_unstable"] }
+sha2 = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [profile.release]
 debug = 0
 strip = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("checker16"))'] }

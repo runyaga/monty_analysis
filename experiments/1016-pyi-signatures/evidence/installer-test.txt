@@ -1,0 +1,6 @@
+.
+----------------------------------------------------------------------
+Ran 1 test in 1.021s
+
+OK
+PASS provision, execute, chmod, offline cache, stdin, exit status, pin, corrupt cache, wrong hash, missing hash, missing platform

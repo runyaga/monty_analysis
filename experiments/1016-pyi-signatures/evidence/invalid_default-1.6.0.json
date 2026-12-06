@@ -1,0 +1,72 @@
+{
+  "capability_profile": "experimental-syntax-and-ty-display",
+  "checker_revision": "3f89dcbf82071896efb5e3ded507db4191e8d829",
+  "checker_version": "1.6.0",
+  "diagnostics": [
+    {
+      "id": "invalid-parameter-default",
+      "message": "Default value of type `Literal[\"wrong\"]` is not assignable to annotated parameter type `int`",
+      "severity": "Error",
+      "span": [
+        12,
+        32
+      ]
+    }
+  ],
+  "functions": [
+    {
+      "async": false,
+      "decorators": [],
+      "parameters": [
+        {
+          "annotation": "int",
+          "default": {
+            "inferred_type": {
+              "display": "Literal[\"wrong\"]",
+              "representation": "ty-display-not-stable-type-schema"
+            },
+            "source": "\"wrong\"",
+            "status": "unevaluated"
+          },
+          "kind": "positional_or_keyword",
+          "name": "value",
+          "resolved_annotation": {
+            "display": "int",
+            "representation": "ty-display-not-stable-type-schema"
+          },
+          "resolved_binding_type": {
+            "display": "int",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        }
+      ],
+      "qualified_name": "invalid",
+      "resolved_callable": {
+        "display": "def invalid(value: int = \"wrong\") -> int",
+        "representation": "ty-display-not-stable-type-schema"
+      },
+      "return": {
+        "annotation": "int",
+        "resolved_type": {
+          "display": "int",
+          "representation": "ty-display-not-stable-type-schema"
+        }
+      },
+      "span": [
+        0,
+        45
+      ]
+    }
+  ],
+  "limitations": [
+    "Resolved types are display strings, not a structural type algebra.",
+    "Defaults are source expressions, never evaluated.",
+    "Overloads are separate source declarations, not a resolved overload set.",
+    "Exports, re-exports, inherited members and bridge compatibility are not computed."
+  ],
+  "path": "experiments/1016-pyi-signatures/fixtures/invalid_default.pyi",
+  "schema": 1,
+  "source_sha256": "ff1643062531f21f9f268ec2f85429e05fb1c87528641686e8eed2c4ea760f1a",
+  "status": "partial",
+  "unsupported": []
+}
