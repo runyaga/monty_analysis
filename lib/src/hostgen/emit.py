@@ -48,6 +48,282 @@ SANDBOX_MODULE_NAMES = set('asyncio base64 binascii bisect collections copy csv 
 INLINE_BUILTIN_NAMES = frozenset(dir(builtins))
 
 
+# Port of dart_monty's host_stub_symbols.dart acceptance rules.
+STUB_OPERATORS = set('''( ) [ ] { } : ; , . ... + - * / % @ & | ^ ~ < > = ** // << >> == != <= >= += -= *= /= %= @= &= |= ^= **= //= <<= >>='''.split())
+STUB_KEYWORDS = set('''False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield'''.split())
+STUB_LEXEME = re.compile(
+    r'\#[^\r\n]*|[a-zA-Z_]\w*|(?:0[xX][\da-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?[\d_]+)?[jJ]?)|\*\*=|//=|<<=|>>=|:=|==|!=|<=|>=|\+=|-=|\*=|/=|%=|@=|&=|\|=|\^=|\*\*|//|<<|>>|\.\.\.|\\(?:\r\n|[\r\n])|\r\n|[\r\n]|[^\S\r\n]+|.', re.ASCII)
+
+
+class StubScanError(ValueError):
+    def __init__(self, source, offset, reason):
+        self.line = len(re.findall(r'\r\n|[\r\n]', source[:offset])) + 1
+        super().__init__(f'runtime stub scanner at line {self.line}: {reason}')
+
+
+class StubScanner:
+    """Check text with the runtime scanner's lexical and binding grammar."""
+
+    def __init__(self, source):
+        self.source = source
+
+    def refuse(self, offset, reason):
+        raise StubScanError(self.source, offset, reason)
+
+    def string_end(self, start):
+        quote = self.source[start]
+        delimiter = quote * 3 if self.source.startswith(quote * 3, start) else quote
+        offset = start + len(delimiter)
+        while offset < len(self.source):
+            if self.source.startswith(delimiter, offset):
+                return offset + len(delimiter)
+            if self.source[offset] == '\\':
+                offset += 3 if self.source.startswith('\r\n', offset + 1) else 2
+            else:
+                if self.source[offset] in '\r\n' and len(delimiter) == 1:
+                    self.refuse(start, 'unterminated string')
+                offset += 1
+        self.refuse(start, 'unterminated string')
+
+    def tokens(self):
+        offset = 0
+        while offset < len(self.source):
+            start = offset
+            if self.source[offset] in '\"\'':
+                offset = self.string_end(offset)
+                yield '<string>', start
+                continue
+            match = STUB_LEXEME.match(self.source, offset)
+            if match is None:
+                self.refuse(offset, 'unknown token')
+            text = match[0]
+            offset = match.end()
+            lower = text.lower()
+            if (lower in {'r', 'u', 'b', 'br', 'rb', 'f', 'fr', 'rf', 't', 'tr', 'rt'}
+                    and offset < len(self.source) and self.source[offset] in '\"\''):
+                if 'f' in lower or 't' in lower:
+                    self.refuse(start, 'interpolated string requires expression parsing')
+                offset = self.string_end(offset)
+                text = '<bytes>' if 'b' in lower else '<string>'
+            yield text, start
+
+    def lines(self):
+        tokens, brackets = [], []
+        for text, offset in self.tokens():
+            if text.startswith('#'):
+                continue
+            if text in {'\n', '\r\n', '\r'}:
+                if not brackets and tokens:
+                    yield tokens
+                    tokens = []
+                continue
+            if not text.strip():
+                continue
+            if text not in {'<string>', '<bytes>'}:
+                if text in {'global', 'nonlocal', ':='}:
+                    self.refuse(offset, text)
+                if text.startswith('\\'):
+                    self.refuse(offset, 'backslash continuation')
+                if not re.match(r'^(?:\d|\.\d)', text, re.ASCII):
+                    if not text.isascii():
+                        self.refuse(offset, 'identifier requires Unicode normalization')
+                    if not re.fullmatch(r'[\w.]+', text, re.ASCII) and text not in STUB_OPERATORS:
+                        self.refuse(offset, 'unknown token')
+                if text in {'(', '[', '{'}:
+                    brackets.append(text)
+                if text in {')', ']', '}'}:
+                    if not brackets or '([{'.index(brackets.pop()) != ')]}'.index(text):
+                        self.refuse(offset, 'unbalanced delimiter')
+            tokens.append((text, offset))
+        if brackets:
+            self.refuse(len(self.source), 'unclosed delimiter')
+        if tokens:
+            yield tokens
+
+    @staticmethod
+    def split(tokens, separator):
+        parts, depth, lambdas, start = [], 0, 0, 0
+        for i, (text, _) in enumerate(tokens):
+            if depth == 0 and text == 'lambda':
+                lambdas += 1
+            if depth == 0 and text == ':' and lambdas > 0:
+                lambdas -= 1
+                continue
+            if depth == 0 and lambdas == 0 and text == separator:
+                parts.append(tokens[start:i])
+                start = i + 1
+            depth += {'(': 1, '[': 1, '{': 1, ')': -1, ']': -1, '}': -1}.get(text, 0)
+        return parts + [tokens[start:]]
+
+    @classmethod
+    def find(cls, tokens, separator):
+        parts = cls.split(tokens, separator)
+        return -1 if len(parts) == 1 else len(parts[0])
+
+    @staticmethod
+    def unwrap(tokens):
+        if not tokens or tokens[0][0] not in {'(', '['}:
+            return tokens
+        depth = 0
+        for i, (text, _) in enumerate(tokens):
+            depth += {'(': 1, '[': 1, '{': 1, ')': -1, ']': -1, '}': -1}.get(text, 0)
+            if depth == 0:
+                return tokens[1:i] if i == len(tokens) - 1 else tokens
+        return tokens
+
+    @staticmethod
+    def binding_name(text):
+        return re.fullmatch(r'[a-zA-Z_]\w*', text, re.ASCII) and text not in STUB_KEYWORDS
+
+    def targets(self, tokens):
+        if not tokens:
+            self.refuse(len(self.source), 'empty binding target')
+        items = self.split(tokens, ',')
+        if len(items) > 1:
+            for item in items:
+                if item:
+                    self.targets(item)
+            return
+        inner = self.unwrap(tokens)
+        if len(inner) != len(tokens):
+            if inner:
+                self.targets(inner)
+        elif tokens[0][0] == '*':
+            self.targets(tokens[1:])
+        elif len(tokens) == 1 and self.binding_name(tokens[0][0]):
+            return
+        elif tokens[-1][0] == ']' or (len(tokens) > 2 and tokens[-2][0] == '.'):
+            return
+        else:
+            self.refuse(tokens[0][1], 'unknown binding target')
+
+    def simple_list(self, tokens):
+        for statement in self.split(tokens, ';'):
+            if statement:
+                self.simple(statement)
+
+    def simple(self, tokens):
+        first, offset = tokens[0]
+        if first in {'import', 'from'}:
+            start = 1 if first == 'import' else self.find(tokens, 'import') + 1
+            if start == 0:
+                self.refuse(offset, 'incomplete import')
+            items = tokens[start:]
+            if first == 'from':
+                if items and items[0][0] == '[':
+                    self.refuse(items[0][1], 'square bracket from import')
+                items = self.unwrap(items)
+            elif any(text in {'(', ')'} for text, _ in items):
+                self.refuse(offset, 'parenthesized import')
+            for item in self.split(items, ','):
+                if not item:
+                    continue
+                if any(text == '*' for text, _ in item):
+                    self.refuse(item[0][1], 'star import has unknown bindings')
+                name = item[0] if self.find(item, 'as') < 0 else item[-1]
+                if not self.binding_name(name[0]):
+                    self.refuse(name[1], 'unknown import binding')
+            return
+        if len(tokens) == 1 and first in {'pass', 'break', 'continue'}:
+            return
+        if first == 'type':
+            separator = self.find(tokens, '=')
+            if not (separator >= 2 and separator < len(tokens) - 1 and len(self.split(tokens, '=')) == 2):
+                self.refuse(offset, 'incomplete type alias')
+            header = tokens[2:separator]
+            if not self.binding_name(tokens[1][0]) or not (
+                    not header or (len(header) > 2 and header[0][0] == '['
+                                   and len(self.unwrap(header)) == len(header) - 2)):
+                self.refuse(tokens[1][1], 'unsupported type alias target')
+            return
+        if first in {'match', 'case', '_'}:
+            self.refuse(offset, first)
+        annotation = self.find(tokens, ':')
+        assignments = self.split(tokens, '=')
+        if annotation >= 0 and (len(assignments) == 1 or annotation < len(assignments[0])):
+            self.targets(tokens[:annotation])
+            return
+        if len(assignments) > 1:
+            for target in assignments[:-1]:
+                self.targets(target)
+            return
+        for operator in ('+=', '-=', '*=', '@=', '/=', '//=', '%=', '**=', '>>=', '<<=', '&=', '^=', '|='):
+            index = self.find(tokens, operator)
+            if index >= 0:
+                self.targets(tokens[:index])
+                return
+        if ((first in {'<string>', '<bytes>'} and all(text == first for text, _ in tokens))
+                or (len(tokens) == 1 and first == '...')):
+            return
+        self.refuse(offset, f'unsupported {first} statement')
+
+    def statement(self, tokens):
+        body = tokens
+        if tokens[0][0] == 'async':
+            body = tokens[1:]
+            if not body or body[0][0] not in {'def', 'for', 'with'}:
+                self.refuse(tokens[0][1], 'unsupported async statement')
+        kind, offset = body[0]
+        if kind in {'def', 'class'}:
+            if len(body) < 3 or not self.binding_name(body[1][0]):
+                self.refuse(offset, 'incomplete declaration')
+            colon = self.find(body, ':')
+            if colon < 0:
+                self.refuse(offset, 'missing suite')
+            if colon + 1 < len(body):
+                if kind == 'class':
+                    self.simple_list(body[colon + 1:])
+                return None
+            return kind == 'def'
+        if kind in {'if', 'elif', 'else', 'try', 'except', 'finally', 'while', 'for', 'with'}:
+            colon = self.find(body, ':')
+            if colon < 0:
+                self.refuse(offset, 'missing suite')
+            header = body[1:colon]
+            if kind == 'for':
+                separator = self.find(header, 'in')
+                if separator < 0:
+                    self.refuse(offset, 'missing for iterable')
+                self.targets(header[:separator])
+            if kind in {'with', 'except'}:
+                items = self.split(self.unwrap(header), ',') if kind == 'with' else [header]
+                for item in items:
+                    separator = self.find(item, 'as')
+                    if separator >= 0:
+                        self.targets(item[separator + 1:])
+            self.simple_list(body[colon + 1:])
+        elif tokens[0][0] != '@':
+            self.simple_list(tokens)
+        return None
+
+    def scan(self):
+        scopes = []
+        for tokens in self.lines():
+            offset = tokens[0][1]
+            start = max(self.source.rfind('\r', 0, offset), self.source.rfind('\n', 0, offset)) + 1
+            indent = 0
+            for char in self.source[start:offset]:
+                indent = indent + 8 - indent % 8 if char == '\t' else 0 if char == '\f' else indent + 1
+            while scopes and scopes[-1][0] >= indent:
+                scopes.pop()
+            if any(function for _, function in scopes):
+                continue
+            function = self.statement(tokens)
+            if function is not None:
+                scopes.append((indent, function))
+
+
+# Unknown AST classes fail closed, including new Python syntax.
+STUB_AST_NODES = frozenset('''Module FunctionDef AsyncFunctionDef ClassDef arguments arg
+Import ImportFrom alias AnnAssign Assign AugAssign Expr Constant Name Attribute Subscript
+Tuple List Set Dict Slice Starred Load Store Del keyword Call BinOp UnaryOp BoolOp Compare
+IfExp Lambda ListComp SetComp DictComp GeneratorExp comprehension Await Yield YieldFrom
+Add Sub Mult MatMult Div Mod Pow LShift RShift BitOr BitXor BitAnd FloorDiv Invert Not UAdd USub
+And Or Eq NotEq Lt LtE Gt GtE Is IsNot In NotIn
+Pass Break Continue Return Raise Assert Delete If For AsyncFor While With AsyncWith withitem
+Try TryStar ExceptHandler'''.split())
+
+
 class Lowering:
     def __init__(self, job):
         self.job = job
@@ -139,6 +415,35 @@ class Lowering:
         for key in job:
             if key not in allowed:
                 self.config_error(key, f'forbidden signature override or unknown option: {key}')
+        self.validate_stub_ast(self.tree)
+
+    def validate_stub_ast(self, node, location=None):
+        location = node if hasattr(node, 'lineno') else location or self.tree
+        construct = type(node).__name__
+        if construct == 'TypeAlias':
+            self.error(location, 'type statements require explicit TypeAlias annotations. Use Name: TypeAlias = T without type parameters')
+        if construct not in STUB_AST_NODES:
+            self.error(location, f'runtime stub scanner cannot accept {construct}. '
+                       'Use plain literals and declarations without interpolation, assignment expressions or dynamic bindings')
+        names = []
+        if isinstance(node, ast.Name):
+            names.append(node.id)
+        if isinstance(node, ast.Attribute):
+            names.append(node.attr)
+        if isinstance(node, ast.ClassDef):
+            names.append(node.name)
+        if isinstance(node, ast.keyword) and node.arg is not None:
+            names.append(node.arg)
+        if isinstance(node, ast.ExceptHandler) and node.name is not None:
+            names.append(node.name)
+        if isinstance(node, ast.ImportFrom) and node.module is not None:
+            names.append(node.module)
+        for name in names:
+            if not name.isascii():
+                self.error(location, f'runtime stub scanner requires ASCII identifiers in {construct}: {name}. '
+                           'Rename the Python identifier or import module')
+        for child in ast.iter_child_nodes(node):
+            self.validate_stub_ast(child, location)
 
     def error(self, node, message):
         line = getattr(node, 'lineno', 1)
@@ -959,7 +1264,15 @@ def presentations(lowering):
         bare.append(ast.unparse(fn))
     declaration = {'schema': 1, 'module': lowering.job['name'], 'library': lowering.job['library'], 'package': lowering.job.get('package', ''), 'default_state_version': 1, 'capabilities': capabilities,
                    'declarations': [{'name': n.name, 'signature': ast.unparse(n), 'docstring': ast.get_docstring(n)} for n in lowering.tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]}
-    return {'raw.pyi': ast.unparse(raw_tree) + '\n', 'narrowed.pyi': narrow_text, 'bare.pyi': '\n'.join(bare) + '\n', 'declarations.json': json.dumps(declaration, sort_keys=True, indent=2) + '\n'}
+    artifacts = {'raw.pyi': ast.unparse(raw_tree) + '\n', 'narrowed.pyi': narrow_text, 'bare.pyi': '\n'.join(bare) + '\n', 'declarations.json': json.dumps(declaration, sort_keys=True, indent=2) + '\n'}
+    for suffix, content in artifacts.items():
+        if suffix.endswith('.pyi'):
+            try:
+                StubScanner(content).scan()
+            except StubScanError as error:
+                raise ValueError(f'{lowering.job["source_path"]}: MONTY_UNSUPPORTED_SOURCE '
+                                 f'generated {suffix}: {error}. Use scanner-compatible declarations') from error
+    return artifacts
 
 
 def agreement_probes(job, nominal_values=None):
@@ -1083,6 +1396,11 @@ def main():
     for path, content in files.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content.replace('.map((item) => MontyValue.fromDart(item))', '.map(MontyValue.fromDart)'), encoding='utf-8', newline='\n')
+        if path.suffix == '.pyi':
+            try:
+                StubScanner(path.read_text(encoding='utf-8')).scan()
+            except StubScanError as error:
+                raise ValueError(f'{path}: {error}. Report this hostgen rendering disagreement') from error
     subprocess.run([shutil.which('dart'), '--suppress-analytics', 'format', *[str(p) for p in files if p.suffix == '.dart']], check=True)
     for path in files: print('GENERATED', path)
 

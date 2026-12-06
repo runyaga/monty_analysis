@@ -1048,3 +1048,67 @@ $ dart --suppress-analytics test
 
 The optional native checker asset is absent, so one Dart test skips.
 No files are staged or committed. The dart_monty2 checkout remains untouched.
+
+## 2026-12-06 H5 generated stub scanner agreement
+
+The runtime scanner defines the acceptance boundary for generated stubs.
+Source: `packages/dart_monty/lib/src/core/host_stub_symbols.dart@8d5e6de25` in `dart_monty2`.
+
+The scanner accepts these forms:
+
+- ASCII names, numeric tokens, operators, comments, whitespace and balanced delimiters.
+- Plain, raw, Unicode and byte strings, including triple quotes and escapes.
+- Adjacent strings of one literal kind and standalone ellipses.
+- Function and class declarations, decorator lines and supported async headers.
+- Named imports, dotted modules, import aliases and parenthesized from-import lists.
+- Annotated, chained and augmented assignments with classified targets.
+- Names, grouped targets, unpacked targets, starred targets, attributes and subscriptions as assignment targets.
+- Type statements with one value and optional nonempty type parameters.
+- Conditional, exception, loop and context-manager suites.
+- Function bodies with accepted tokens, without statement classification.
+
+The scanner rejects interpolation, assignment expressions, Unicode names, backslash continuations, global declarations and nonlocal declarations.
+It rejects star imports, malformed delimiters, malformed strings, unknown tokens and unsupported statements outside functions.
+Expression values and annotations receive token checks, without expression parsing.
+Hostgen retains its narrower declaration and type rules.
+
+`emit.py` checks every input AST node against an explicit allowlist.
+Unknown node classes fail closed with a construct name and source location.
+The check includes unused aliases, import modules, annotation expressions, defaults and function bodies.
+The Python scanner port checks all three stub presentations before output.
+Each written stub receives another scan from its saved text.
+
+`construction_probe.py` generates 192 accepted and rejected scanner inputs.
+The probe compares their results directly with the runtime scanner through `FrozenHostBindings.checkStubs`.
+Twelve generation jobs cover accepted aliases, import modules and Unicode string content.
+Thirty rejected inputs cross unsafe constructs with declaration, alias, default and docstring positions.
+`verify.py` runs these probes through its existing construction check.
+`test_emit.py` covers the matrix, unknown AST classes, rendering disagreements and scans of every presentation.
+The generated consumer header and manifest contain the emitter fingerprint.
+
+Acceptance tails on `dart_monty2` commit `8d5e6de25`:
+
+```text
+$ python3 -m unittest discover -s test -p 'test*.py'
+Ran 102 tests in 42.271s
+OK
+
+$ MONTY_ANALYSIS_REQUIRE_RUNTIME=1 python3 test/fixtures/runtime_consumer/verify.py
+PASS: 192 accepted and rejected scanner rule inputs agree with the Python port
+PASS: 2208 generated raw, narrowed and bare stubs pass runtime scanning
+PASS: 736 generated cases construct, bind, call and check declared hints for every function
+PASS: 592 adversarial identifier spellings with defaults and variadics in both forms and registration modes
+PASS: 12 scanner input jobs generate and 30 unsafe inputs fail before emission
+PASS: generated sync callback rejects Future<int>
+
+$ dart --suppress-analytics analyze --fatal-infos
+Analyzing monty_analysis-h5...
+No issues found!
+
+$ dart --suppress-analytics test
+00:16 +12 ~1: All tests passed!
+```
+
+The optional native checker asset is absent, so one Dart test skips.
+No files are staged or committed.
+No tracked files in `dart_monty2` change.

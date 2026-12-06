@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 SPEC = importlib.util.spec_from_file_location(
@@ -21,6 +22,56 @@ def generate(source):
     return emit.Lowering(dict(name='sample', library='lib/sample.dart',
                               source=source, source_path='sample.pyi',
                               inline=True, form='functions', integers='int')).emit()
+
+
+class StubScannerTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location(
+            'scanner_probe', Path(__file__).parent / 'fixtures/runtime_consumer/construction_probe.py')
+        cls.probe = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.probe)
+
+    def test_scanner_acceptance_boundaries(self):
+        for name, source, accepted in self.probe.scanner_rule_cases():
+            with self.subTest(rule=name, source=source):
+                if accepted:
+                    emit.StubScanner(source).scan()
+                else:
+                    with self.assertRaises(emit.StubScanError):
+                        emit.StubScanner(source).scan()
+
+    def test_unused_aliases_import_modules_and_nested_constructs(self):
+        accepted, rejected = self.probe.generate_scanner_inputs(emit)
+        self.assertGreater(accepted, 0)
+        self.assertGreater(rejected, accepted)
+
+    def test_unknown_ast_construct_fails_closed(self):
+        class FutureExpression(ast.expr):
+            _fields = ()
+
+        lowering = emit.Lowering(dict(name='sample', library='sample.dart', source_path='sample.pyi',
+                                      source='def f() -> int: ...', inline=True, form='functions'))
+        node = ast.copy_location(FutureExpression(), lowering.tree.body[0])
+        with self.assertRaisesRegex(ValueError, r'sample.pyi:1:1:.*FutureExpression'):
+            lowering.validate_stub_ast(node)
+
+    def test_rendering_disagreement_fails_generation(self):
+        lowering = emit.Lowering(dict(name='sample', library='sample.dart', source_path='sample.pyi',
+                                      source='def f() -> int: ...', inline=True, form='functions'))
+        unparse = ast.unparse
+        with mock.patch.object(emit.ast, 'unparse', side_effect=lambda node:
+                               'Unused: TypeAlias = f"bad"' if isinstance(node, ast.Module) else unparse(node)):
+            with self.assertRaisesRegex(ValueError, r'generated raw.pyi:.*line 1: interpolated string'):
+                emit.presentations(lowering)
+
+    def test_every_presentation_gets_scanned(self):
+        lowering = emit.Lowering(dict(name='sample', library='sample.dart', source_path='sample.pyi',
+                                      source='def f() -> int: ...', inline=True, form='functions'))
+        with mock.patch.object(emit, 'StubScanner', wraps=emit.StubScanner) as scanner:
+            artifacts = emit.presentations(lowering)
+        self.assertEqual([call.args[0] for call in scanner.call_args_list],
+                         [artifacts[suffix] for suffix in ('raw.pyi', 'narrowed.pyi', 'bare.pyi')])
 
 
 class EmitTest(unittest.TestCase):

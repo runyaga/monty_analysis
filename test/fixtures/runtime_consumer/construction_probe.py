@@ -83,6 +83,118 @@ def declared_hint(lowering, annotation):
     return container[tuple(values)]
 
 
+def scanner_rule_cases():
+    """Pair scanner acceptance boundaries with named .pyi text inputs."""
+    pairs = [
+        ('comments', '# café := f"x"\n...', '# comment\n$'),
+        ('identifiers', 'ascii_name: int', 'café: int'),
+        ('numbers', 'x = (0xff, 0o7, 0b1, .5, 1e-3, 2j)', 'x = 1$'),
+        ('operators', 'x = +1 - 2 * 3 / 4 // 2 ** 2 % 3 @ y & z | q ^ ~v << 1 >> 2', 'x = !1'),
+        ('comparisons', 'x = a == b != c <= d >= e < f > g', 'x = a ? b'),
+        ('strings', "'café'", "'unterminated"),
+        ('triple-strings', '"""one\ntwo"""', '"""unterminated'),
+        ('string-escapes', "'a\\\'b'", "'a\nb'"),
+        ('bytes', "b'a' b'b'", "b'a' 'b'"),
+        ('adjacent-strings', "'a' 'b'", "'a' ..."),
+        ('balanced', 'x = ([{}],)', 'x = ([)]'),
+        ('closed', 'x = (\n1\n)', 'x = (1'),
+        ('continuation', 'x = (\n1\n)', 'x = 1 + \\\n2'),
+        ('declarations', 'def f(x: int) -> int: ...', 'def f(x: int)'),
+        ('declaration-name', 'class C: ...', 'class None: ...'),
+        ('declaration-completeness', 'class C: ...', 'class C'),
+        ('async', 'async def f(): ...', 'async class C: ...'),
+        ('decorators', '@decorate(x)\ndef f(): ...', '@f"x"\ndef f(): ...'),
+        ('function-scope', 'def f():\n    return 1', 'return 1'),
+        ('function-lexing', 'def f():\n    return "ok"', 'def f():\n    return f"bad"'),
+        ('class-suite', 'class C: x: int', 'class C: return 1'),
+        ('compound-suite', 'if True: pass', 'if True'),
+        ('for', 'for x in xs: pass', 'for x: pass'),
+        ('for-target', 'for x in xs: pass', 'for 1 in xs: pass'),
+        ('with-target', 'with thing as x: pass', 'with thing as 1: pass'),
+        ('except-target', 'except Error as x: pass', 'except Error as 1: pass'),
+        ('imports', 'import a.b as c', 'import (a)'),
+        ('from-imports', 'from a import (b, c)', 'from a import [b]'),
+        ('import-module', 'from cafe import Foo', 'from café import Foo'),
+        ('import-binding', 'import x as y', 'import x as None'),
+        ('star-import', 'from x import y', 'from x import *'),
+        ('incomplete-import', 'from x import y', 'from x'),
+        ('type-alias', 'type T = int', 'type T ='),
+        ('type-alias-value', 'type T = int', 'type T = U = int'),
+        ('type-alias-header', 'type T[A] = list[A]', 'type T[] = int'),
+        ('type-alias-target', 'type T = int', 'type None = int'),
+        ('annotation', 'x: int = 1', '1: int = 1'),
+        ('assignment', 'x = y = 1', '1 = y = 1'),
+        ('unpacked-target', '(x, [y, *z]) = xs', '(x, 1) = xs'),
+        ('empty-target', 'x = 1', '= 1'),
+        ('attribute-target', 'x.y = 1', 'x + y = 1'),
+        ('subscript-target', 'x[0] = 1', 'x() = 1'),
+        ('lambda-colon', 'x = lambda y: y', 'lambda y: y'),
+        ('semicolons', 'pass; ...', 'pass; return 1'),
+        ('ellipsis', '...', '42'),
+    ]
+    for prefix in ('r', 'u', 'b', 'br', 'rb', 'R', 'BR'):
+        pairs.append((f'prefix-{prefix}', f'{prefix}"ok"', 'f"bad"'))
+    for prefix in ('f', 'fr', 'rf', 't', 'tr', 'rt', 'F', 'TR'):
+        pairs.append((f'interpolation-{prefix}', '"ok"', f'{prefix}"bad"'))
+    for token in ('global', 'nonlocal', ':='):
+        pairs.append((f'forbidden-{token}', 'x = 1', f'x = ({token} y)'))
+    for token in ('match', 'case', '_'):
+        pairs.append((f'soft-keyword-{token}', 'x = 1', f'{token} = 1'))
+    for token in ('+=', '-=', '*=', '@=', '/=', '//=', '%=', '**=', '>>=', '<<=', '&=', '^=', '|='):
+        pairs.append((f'augment-{token}', f'x {token} 1', f'1 {token} 1'))
+    for kind in ('if True', 'elif True', 'else', 'try', 'except Error', 'finally', 'while True',
+                 'for x in xs', 'with thing', 'async for x in xs', 'async with thing'):
+        pairs.append((f'compound-{kind}', f'{kind}: pass', f'{kind}: return 1'))
+    for newline in ('\n', '\r', '\r\n'):
+        pairs.append((f'newline-{newline!r}', f'pass{newline}...', f'pass{newline}$'))
+    for indent in (' ', '\t', '\f '):
+        pairs.append((f'indent-{indent!r}', f'def f():\n{indent}return 1\nx = 1',
+                      f'def f():\n{indent}return 1\nreturn 1'))
+    return [(name + side, source + '\n', accepted)
+            for name, good, bad in pairs
+            for side, source, accepted in (('-accepted', good, True), ('-rejected', bad, False))]
+
+
+def generate_scanner_inputs(emitter):
+    """Generate unused aliases and cross forbidden nodes with retained positions."""
+    accepted = [
+        'from typing import TypeAlias\nUnused: TypeAlias = list[int] | str\ndef f() -> int: ...',
+        'from cafe import Foo\nfrom typing import TypeAlias\nUnused: TypeAlias = Foo\ndef f() -> int: ...',
+        '"café module"\ndef f() -> int:\n    "café function"\n    ...',
+    ]
+    rejected = []
+    for expression, construct in [('f"{x}"', 'JoinedStr'), ('(x := int)', 'NamedExpr'),
+                                  ('café', 'Name'), ('obj.café', 'Attribute')]:
+        for prefix, suffix in [
+                ('from typing import TypeAlias\nUnused: TypeAlias = ', '\ndef f() -> int: ...'),
+                ('def f(x: ', ') -> int: ...'),
+                ('def f(x: int = ', ') -> int: ...'),
+                ('def f() -> ', ': ...'),
+                ('', '\ndef f() -> int: ...'),
+                ('def f() -> int:\n    ', '\n    ...')]:
+            rejected.append((prefix + expression + suffix, construct))
+    for module in ('café', 'a.café', 'café.a'):
+        rejected.append((f'from {module} import Foo\nfrom typing import TypeAlias\n'
+                         'Unused: TypeAlias = Foo\ndef f() -> int: ...', 'ImportFrom'))
+    for statement, construct in [('global x', 'Global'), ('nonlocal x', 'Nonlocal'),
+                                  ('match x:\n        case _: pass', 'Match')]:
+        rejected.append(('def f() -> int:\n    ' + statement, construct))
+    for source in accepted:
+        for inline in (True, False):
+            for form in ('functions', 'class'):
+                emitter.Lowering(dict(name='scanner_inputs', library='probe.dart', source_path='scanner.pyi',
+                                      source=source, inline=inline, form=form)).emit()
+    for source, construct in rejected:
+        try:
+            emitter.Lowering(dict(name='scanner_inputs', library='probe.dart', source_path='scanner.pyi',
+                                  source=source, inline=True, form='functions')).emit()
+        except ValueError as error:
+            assert construct in str(error) and re.search(r'scanner.pyi:\d+:\d+:', str(error)), str(error)
+        else:
+            raise AssertionError(f'Accepted {construct}: {source}')
+    return len(accepted) * 4, len(rejected)
+
+
 def verify_construction(repo, root, runtime, run):
     tests = load(repo / 'test/test_emit.py', 'construction_tests')
     emitter = tests.emit
@@ -120,6 +232,7 @@ def verify_construction(repo, root, runtime, run):
             unittest.defaultTestLoader.loadTestsFromModule(tests))
         if not result.wasSuccessful():
             raise AssertionError(result.errors + result.failures)
+        generated_scanner_counts = generate_scanner_inputs(emitter)
         # Cross annotation shapes with every parameter kind and default position.
         annotations = ['int', 'str', 'bool', 'float', 'bytes', 'None', 'Any',
                        'int | None', 'list[int]', 'set[str]', 'dict[int, str]',
@@ -293,8 +406,36 @@ Iterable<String> moduleNames(ExternalModule module) sync* {
             imports.append(f"import 'case_{index}.dart' as case{index};")
             calls.append(f'case{index}.construct')
         main = directory / 'main.dart'
-        main.write_text("import 'dart:io';\nimport 'package:dart_monty/dart_monty.dart';\n" +
+        scanner_cases = scanner_rule_cases()
+        for index, (name, source, accepted) in enumerate(scanner_cases):
+            (directory / f'scanner_{index}.pyi').write_text(source)
+            try:
+                emitter.StubScanner(source).scan()
+                actual = True
+            except emitter.StubScanError:
+                actual = False
+            assert actual == accepted, (name, source, accepted)
+        scanner_sources = ','.join(emitter.quote(source) for _, source, _ in scanner_cases)
+        scanner_expected = ','.join(str(accepted).lower() for _, _, accepted in scanner_cases)
+        main.write_text("import 'dart:io';\nimport 'package:dart_monty/dart_monty.dart';\n"
+                        "import 'package:dart_monty/src/core/host_bindings.dart' show FrozenHostBindings;\n" +
                         '\n'.join(imports) + '\nFuture<void> main() async {\n' +
+                        'final scannerSources = <String>[' + scanner_sources + '];\n' +
+                        'final scannerExpected = <bool>[' + scanner_expected + '];\n' + '''
+final scanner = FrozenHostBindings(HostBindings(modules: [ExternalModule.declared('_scanner')]));
+for (var index = 0; index < scannerSources.length; index++) {
+  var accepted = true;
+  try {
+    scanner.checkStubs(scannerSources[index], uri: 'scanner_$index.pyi');
+  } on FormatException {
+    accepted = false;
+  }
+  if (accepted != scannerExpected[index]) {
+    throw StateError('Scanner disagreement at case $index: ${scannerSources[index]}');
+  }
+}
+print('PASS: ${scannerSources.length} accepted and rejected scanner rule inputs agree with the Python port');
+''' +
                         'final cases = <HostBindings Function()>[' + ','.join(calls) + '];\n' +
                         'final scripts = <String>[' + ','.join(scripts) + '];\n' +
                         'final stubs = <String>[' + ','.join(emitter.quote(stub) for stub in stub_cases) + '];\n' + '''
@@ -334,3 +475,4 @@ print('PASS: ${cases.length} generated cases construct, bind, call and check dec
         run('dart', '--suppress-analytics', 'compile', 'kernel', str(main), '-o', str(directory / 'probe.dill'))
         run('dart', str(directory / 'probe.dill'))
     print(f'PASS: {count} adversarial identifier spellings with defaults and variadics in both forms and registration modes')
+    print(f'PASS: {generated_scanner_counts[0]} scanner input jobs generate and {generated_scanner_counts[1]} unsafe inputs fail before emission')
