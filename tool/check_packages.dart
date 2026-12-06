@@ -52,6 +52,30 @@ class _ArchiveReferences extends RecursiveAstVisitor<void> {
 
   bool get helper =>
       source.path == '/monty_analysis/lib/src/package_asset.dart';
+  bool get workspace =>
+      source.path == '/monty_analysis/lib/src/workspace_io.dart';
+
+  final assetValues = <String>{};
+
+  bool derived(AstNode node) {
+    final visitor = _AssetValues(assetValues);
+    node.accept(visitor);
+    return visitor.found;
+  }
+
+  @override
+  void visitCompilationUnit(CompilationUnit node) {
+    final aliases = _AssetAliases();
+    node.accept(aliases);
+    bool changed;
+    do {
+      changed = false;
+      for (final (name, value) in aliases.values) {
+        if (derived(value) && assetValues.add(name)) changed = true;
+      }
+    } while (changed);
+    super.visitCompilationUnit(node);
+  }
 
   Never reject(AstNode node, String reason) {
     final line = '\n'.allMatches(content.substring(0, node.offset)).length + 1;
@@ -68,20 +92,19 @@ class _ArchiveReferences extends RecursiveAstVisitor<void> {
     );
   }
 
-  void requirePath(AstNode node, Uri uri, {bool directory = false}) {
+  void requirePath(AstNode node, Uri uri) {
     if (uri.scheme != 'archive') return;
     final segments = uri.pathSegments;
     final paths = archives[segments.first];
     final path = segments.skip(1).join('/').replaceFirst(RegExp(r'/$'), '');
     final children = paths?.any((entry) => entry.startsWith('$path/')) ?? false;
-    final exists = directory
-        ? children
-        : paths != null &&
-              !uri.path.endsWith('/') &&
-              paths.contains(path) &&
-              !children;
+    final exists =
+        paths != null &&
+        !uri.path.endsWith('/') &&
+        paths.contains(path) &&
+        !children;
     if (!exists) {
-      reject(node, 'missing archive ${directory ? "directory" : "file"} $uri');
+      reject(node, 'missing archive file $uri');
     }
   }
 
@@ -93,7 +116,13 @@ class _ArchiveReferences extends RecursiveAstVisitor<void> {
     requirePath(literal, source.resolveUri(packaged(uri)));
   }
 
-  static const assetHelpers = {'packageAssetFile', 'packageAssetDirectory'};
+  static const assetHelpers = {'packageAssetFile'};
+  static const workspaceHelpers = {
+    'readWorkspaceFile',
+    'workspaceFileExists',
+    'writeWorkspaceFile',
+    'workspaceDartFiles',
+  };
   static const forbidden = {
     'File',
     'Directory',
@@ -104,7 +133,9 @@ class _ArchiveReferences extends RecursiveAstVisitor<void> {
 
   @override
   void visitNamedType(NamedType node) {
-    if (!helper && forbidden.contains(node.name.lexeme)) {
+    if (!helper &&
+        !(workspace && {'File', 'Directory'}.contains(node.name.lexeme)) &&
+        forbidden.contains(node.name.lexeme)) {
       reject(node, 'asset access must use package_asset.dart');
     }
     super.visitNamedType(node);
@@ -113,24 +144,71 @@ class _ArchiveReferences extends RecursiveAstVisitor<void> {
   @override
   void visitSimpleIdentifier(SimpleIdentifier node) {
     if (!helper) {
-      if (forbidden.contains(node.name) ||
+      if ((forbidden.contains(node.name) &&
+              !(workspace && {'File', 'Directory'}.contains(node.name))) ||
           (node.name == 'script' &&
               (node.parent is PrefixedIdentifier ||
                   node.parent is PropertyAccess))) {
         reject(node, 'asset access must use package_asset.dart');
       }
     }
-    if (assetHelpers.contains(node.name)) {
+    if (node.name == 'packageAssetDirectory') {
+      reject(node, 'package asset directories expose unchecked paths');
+    }
+    if (assetHelpers.contains(node.name) ||
+        (!workspace && workspaceHelpers.contains(node.name))) {
       final parent = node.parent;
       if (parent is! MethodInvocation || parent.methodName != node) {
-        reject(node, 'asset helper requires a direct literal call');
+        reject(node, 'I/O helper requires a direct call');
       }
     }
     super.visitSimpleIdentifier(node);
   }
 
   @override
+  void visitPropertyAccess(PropertyAccess node) {
+    if (!helper &&
+        {'path', 'uri', 'parent'}.contains(node.propertyName.name) &&
+        derived(node.realTarget)) {
+      reject(node, 'package asset has no filesystem handle');
+    }
+    super.visitPropertyAccess(node);
+  }
+
+  @override
+  void visitPrefixedIdentifier(PrefixedIdentifier node) {
+    if (!helper &&
+        {'path', 'uri', 'parent'}.contains(node.identifier.name) &&
+        derived(node.prefix)) {
+      reject(node, 'package asset has no filesystem handle');
+    }
+    super.visitPrefixedIdentifier(node);
+  }
+
+  @override
+  void visitInstanceCreationExpression(InstanceCreationExpression node) {
+    if (!helper &&
+        node.constructorName.type.name.lexeme == 'Uri' &&
+        derived(node.argumentList)) {
+      reject(node, 'package asset value reaches URI access');
+    }
+    super.visitInstanceCreationExpression(node);
+  }
+
+  @override
   void visitMethodInvocation(MethodInvocation node) {
+    final arguments = node.argumentList.arguments;
+    final workspacePath =
+        workspaceHelpers.contains(node.methodName.name) &&
+        arguments.isNotEmpty &&
+        derived(arguments.first);
+    final uriInput =
+        (node.methodName.name == 'Uri' ||
+            node.target?.toSource().split('.').last == 'Uri') &&
+        derived(node.argumentList);
+    if (!helper && (workspacePath || uriInput)) {
+      reject(node, 'package asset value reaches filesystem or URI access');
+    }
     if (assetHelpers.contains(node.methodName.name)) {
       final arguments = node.argumentList.arguments;
       if (arguments.length != 1 ||
@@ -155,13 +233,39 @@ class _ArchiveReferences extends RecursiveAstVisitor<void> {
       if (uri.pathSegments.firstOrNull != 'monty_analysis') {
         reject(node, 'asset path leaves the package archive');
       }
-      requirePath(
-        node,
-        uri,
-        directory: node.methodName.name == 'packageAssetDirectory',
-      );
+      requirePath(node, uri);
     }
     super.visitMethodInvocation(node);
+  }
+}
+
+// Alias propagation rejects asset contents used as workspace paths.
+class _AssetAliases extends RecursiveAstVisitor<void> {
+  final values = <(String, AstNode)>[];
+
+  @override
+  void visitVariableDeclaration(VariableDeclaration node) {
+    if (node.initializer != null)
+      values.add((node.name.lexeme, node.initializer!));
+    super.visitVariableDeclaration(node);
+  }
+
+  @override
+  void visitAssignmentExpression(AssignmentExpression node) {
+    values.add((node.leftHandSide.toSource(), node.rightHandSide));
+    super.visitAssignmentExpression(node);
+  }
+}
+
+class _AssetValues extends RecursiveAstVisitor<void> {
+  _AssetValues(this.names);
+  final Set<String> names;
+  bool found = false;
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    if (node.name == 'packageAssetFile' || names.contains(node.name))
+      found = true;
   }
 }
 

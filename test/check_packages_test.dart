@@ -101,12 +101,82 @@ void main() {
 Future<void> read() async {
   await packageAssetFile('src/hostgen/emit' '.py');
   await assets.packageAssetFile('../pubspec.yaml');
-  await packageAssetDirectory('src/hostgen');
-  await packageAssetDirectory('src/hostgen/');
 }
 """,
     }, archives);
   });
+
+  test('asset handles and contents cannot become workspace paths', () {
+    for (final expression in [
+      "final d = await packageAssetDirectory('src/hostgen'); readWorkspaceFile(d.path + '/missing.py')",
+      "final d = await packageAssetDirectory('src/hostgen'); readWorkspaceFile(d.path)",
+      "final f = await packageAssetFile('src/hostgen/emit.py'); readWorkspaceFile(f.parent.path + '/missing.py')",
+      "final f = await packageAssetFile('src/hostgen/emit.py'); final alias = f; alias.parent",
+      "final f = await packageAssetFile('src/hostgen/emit.py'); (f as dynamic).uri",
+      "final f = await packageAssetFile('src/hostgen/emit.py'); f..parent",
+      "final f = await packageAssetFile('src/hostgen/emit.py'); final path = f.readAsStringSync(); readWorkspaceFile(path)",
+      "final f = await packageAssetFile('src/hostgen/emit.py'); Uri.parse(f.readAsStringSync())",
+      "final f = await packageAssetFile('src/hostgen/emit.py'); Uri(path: f.readAsStringSync())",
+      "final f = await packageAssetFile('src/hostgen/emit.py'); new Uri(path: f.readAsStringSync())",
+      "final f = await packageAssetFile('src/hostgen/emit.py'); File(f.path)",
+      "final f = await packageAssetFile('src/hostgen/emit.py'); Directory.fromUri(f.uri)",
+    ]) {
+      expect(
+        () => checkArchiveReferences(tool, {
+          'lib/main.dart': 'Future<void> read() async { $expression; }',
+        }, archives),
+        throwsStateError,
+        reason: expression,
+      );
+    }
+  });
+
+  test('asset contents can be written to a fixed workspace path', () {
+    checkArchiveReferences(tool, {
+      'lib/main.dart': """
+Future<void> copy() async {
+  final asset = await packageAssetFile('src/hostgen/emit.py');
+  writeWorkspaceFile('emitter-copy.py', asset.readAsStringSync());
+}
+""",
+    }, archives);
+  });
+
+  test(
+    'asset values have no path, URI, or parent in the Dart type system',
+    () async {
+      final temporary = Directory.systemTemp.createTempSync('asset-types-');
+      try {
+        final fixture = File('${temporary.path}/main.dart');
+        fixture.writeAsStringSync("""
+import 'package:monty_analysis/src/package_asset.dart';
+import 'package:monty_analysis/src/workspace_io.dart';
+Future<void> main() async {
+  final asset = await packageAssetFile('src/hostgen/emit.py');
+  print(asset.path);
+  print(asset.uri);
+  print(asset.parent);
+  readWorkspaceFile(asset);
+}
+""");
+        final result = await Process.run(Platform.resolvedExecutable, [
+          '--suppress-analytics',
+          '--packages=${Directory.current.path}/.dart_tool/package_config.json',
+          'analyze',
+          '--fatal-infos',
+          fixture.path,
+        ]);
+        expect(result.exitCode, isNot(0));
+        final output = '${result.stdout}${result.stderr}';
+        for (final property in ['path', 'uri', 'parent']) {
+          expect(output, contains("The getter '$property' isn't defined"));
+        }
+        expect(output, contains('argument_type_not_assignable'));
+      } finally {
+        temporary.deleteSync(recursive: true);
+      }
+    },
+  );
 
   test('direct asset APIs and renamed tear-offs fail with file and line', () {
     for (final expression in [

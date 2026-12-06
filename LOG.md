@@ -959,3 +959,32 @@ Output tails:
 
 The native checker Dart test skips because its asset is absent.
 The hosted plugin dry run requires monty_analysis on pub.dev.
+
+## 2026-12-06: Package asset contents without filesystem handles
+
+`packageAssetFile` returns an opaque `PackageAsset` with file contents and no path, URI, or parent getter.
+`packageAssetDirectory` is absent. Workspace file operations live in `lib/src/workspace_io.dart`.
+Hostgen passes emitter contents to Python with `-c`. The emitter file stays unchanged.
+Hostgen and the plugin hash workspace I/O as a tool input.
+The archive checker rejects directory helpers, asset handle access, and asset-derived workspace paths or URI constructor arguments.
+Regressions cover both directory counterexamples, asset-file parents, aliases, casts, cascades, and URI constructors.
+A Dart analyzer fixture checks the opaque type's missing getters and workspace argument rejection.
+
+Acceptance commands run from a copy without Git metadata, dependency caches, or build outputs.
+The plugin uses its local dependency override for analysis and tests.
+Hosted dry runs use staged package files without that override.
+Commands use `dart --suppress-analytics`.
+Output tails:
+
+- Root `dart analyze --fatal-infos`: exit 0, `No issues found!`.
+- Plugin `dart analyze --fatal-infos`: exit 0, `No issues found!`.
+- Root `dart test --reporter expanded`: exit 0, `00:23 +26 ~1: All tests passed!`.
+- Plugin `dart test --reporter expanded`: exit 0, `00:01 +38: All tests passed!`.
+- `dart run tool/check_packages.dart`: exit 69, `BLOCKED_ON_PUBLISH: publish monty_analysis before the plugin.`
+- Both archive scans pass. Both worktree dry runs and the root hosted dry run report zero warnings.
+- Clean-copy `python3 -m unittest discover -s test -p 'test*.py'`: exit 0, `Ran 84 tests`, `OK (skipped=1)`.
+
+The native checker Dart test skips because its asset is absent.
+The clean-copy Python runtime-consumer test skips because its external runtime checkout is absent.
+The worktree Python suite reports one runtime-consumer failure from the local `dart_monty2` checkout: `InvalidHostDeclaration(unions.Token)`.
+The hosted plugin dry run requires monty_analysis on pub.dev.

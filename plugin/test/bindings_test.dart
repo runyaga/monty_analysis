@@ -11,19 +11,15 @@ class BindingsFixture extends AnalysisRuleTest {
   @override
   void setUp() {
     rule = MontyBindings({
-      '@monty_analysis/emit.py': Uri.parse(
-        'file:///tool/lib/src/hostgen/emit.py',
-      ),
-      '@monty_analysis/hostgen.dart': Uri.parse(
-        'file:///tool/lib/src/hostgen/hostgen.dart',
-      ),
-      '@monty_analysis/manifest.dart': Uri.parse(
-        'file:///tool/lib/src/hostgen/manifest.dart',
-      ),
-      '@monty_analysis/pubspec.yaml': Uri.parse('file:///tool/pubspec.yaml'),
-      '@monty_analysis/bin/hostgen.dart': Uri.parse(
-        'file:///tool/bin/hostgen.dart',
-      ),
+      for (final entry in {
+        '@monty_analysis/emit.py': '/tool/lib/src/hostgen/emit.py',
+        '@monty_analysis/hostgen.dart': '/tool/lib/src/hostgen/hostgen.dart',
+        '@monty_analysis/manifest.dart': '/tool/lib/src/hostgen/manifest.dart',
+        '@monty_analysis/pubspec.yaml': '/tool/pubspec.yaml',
+        '@monty_analysis/bin/hostgen.dart': '/tool/bin/hostgen.dart',
+      }.entries)
+        entry.key: () =>
+            resourceProvider.getFile(entry.value).readAsStringSync(),
     });
     newPackage('dart_monty').addFile('lib/dart_monty.dart', '''
 class ExternalFunction {

@@ -22,24 +22,27 @@ class MontyPlugin extends Plugin {
 
   @override
   Future<void> register(PluginRegistry registry) async {
-    final assets = <String, Uri>{
+    final assets = <String, String Function()>{
       '@monty_analysis/emit.py': (await packageAssetFile('src/hostgen/emit.py'))
-          .uri,
+          .readAsStringSync,
       '@monty_analysis/hostgen.dart': (await packageAssetFile(
         'src/hostgen/hostgen.dart',
-      )).uri,
+      )).readAsStringSync,
       '@monty_analysis/manifest.dart': (await packageAssetFile(
         'src/hostgen/manifest.dart',
-      )).uri,
+      )).readAsStringSync,
       '@monty_analysis/package_asset.dart': (await packageAssetFile(
         'src/package_asset.dart',
-      )).uri,
+      )).readAsStringSync,
+      '@monty_analysis/workspace_io.dart': (await packageAssetFile(
+        'src/workspace_io.dart',
+      )).readAsStringSync,
       '@monty_analysis/pubspec.yaml': (await packageAssetFile(
         '../pubspec.yaml',
-      )).uri,
+      )).readAsStringSync,
       '@monty_analysis/bin/hostgen.dart': (await packageAssetFile(
         '../bin/hostgen.dart',
-      )).uri,
+      )).readAsStringSync,
     };
     registry.registerWarningRule(MontyBindings(assets));
   }
@@ -51,7 +54,7 @@ class MontyBindings extends MultiAnalysisRule {
         name: 'monty_bindings',
         description: 'Check generated host bindings.',
       );
-  final Map<String, Uri> assets;
+  final Map<String, String Function()> assets;
   static const stale = LintCode(
     'monty_stale_binding',
     'Generated bindings are stale: {0}. Run dart run monty_analysis:hostgen.',
@@ -89,9 +92,7 @@ class _Bindings extends SimpleAstVisitor<void> {
     final paths = unit.file.provider.pathContext;
     final String resolvedPath;
     if (name.startsWith('@monty_analysis/')) {
-      final asset = rule.assets[name];
-      if (asset == null) return null;
-      resolvedPath = asset.toFilePath();
+      return rule.assets[name]?.call();
     } else {
       resolvedPath = paths.join(root, name);
     }

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../package_asset.dart';
+import '../workspace_io.dart';
 
 import 'manifest.dart';
 
@@ -122,6 +123,9 @@ Future<void> main(List<String> arguments) async {
     '@monty_analysis/package_asset.dart': await packageAssetFile(
       'src/package_asset.dart',
     ),
+    '@monty_analysis/workspace_io.dart': await packageAssetFile(
+      'src/workspace_io.dart',
+    ),
     '@monty_analysis/pubspec.yaml': await packageAssetFile('../pubspec.yaml'),
     '@monty_analysis/bin/hostgen.dart': await packageAssetFile(
       '../bin/hostgen.dart',
@@ -146,7 +150,7 @@ Future<void> main(List<String> arguments) async {
       read: (path) {
         final toolFile = toolInputs[path];
         if (toolFile != null) {
-          return toolFile.existsSync() ? toolFile.readAsStringSync() : null;
+          return toolFile.readAsStringSync();
         }
         return workspaceFileExists(path) ? readWorkspaceFile(path) : null;
       },
@@ -326,11 +330,14 @@ Future<void> main(List<String> arguments) async {
       path: optionalInputs.contains(path) && !workspaceFileExists(path)
           ? null
           : digest(path),
-    for (final entry in toolInputs.entries) entry.key: digest(entry.value.path),
+    for (final entry in toolInputs.entries)
+      entry.key: sha256
+          .convert(utf8.encode(entry.value.readAsStringSync().replaceAll('\r\n', '\n')))
+          .toString(),
   };
   final process = await Process.start(
     Platform.environment['HOSTGEN_PYTHON'] ?? 'python3',
-    [emitter.path],
+    ['-c', emitter.readAsStringSync()],
   );
   process.stdin.write(jsonEncode({'jobs': jobs, 'hashes': hashes}));
   await process.stdin.close();
