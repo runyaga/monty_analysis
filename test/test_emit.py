@@ -530,6 +530,63 @@ class DefaultsDeclarationTest(unittest.TestCase):
 
 
 class RecursiveDeclarationTest(unittest.TestCase):
+    def test_nested_nullable_uses_one_wrapper(self):
+        for annotation in ('Optional[Optional[int]]', 'Optional[int | None]',
+                           'Optional[int] | None', 'Union[Optional[int], None]'):
+            with self.subTest(annotation=annotation):
+                output = generate(f'def f(x: {annotation} = 1) -> {annotation}: ...')
+                self.assertIn('final int? x;', output)
+                self.assertIn('HostTypes.nullable(HostTypes.intValue)', output)
+                self.assertNotIn('HostTypes.nullable(HostTypes.nullable(', output)
+
+    def test_recursive_numeric_bounds(self):
+        for annotation, default, message in (
+                ('list[int]', '[9007199254740993]', 'portable range'),
+                ('set[int]', '{9007199254740993}', 'portable range'),
+                ('dict[int, str]', '{9007199254740993: "a"}', 'portable range'),
+                ('list[dict[str, tuple[Optional[int]]]]',
+                 '[{"a": (9007199254740993,)}]', 'portable range'),
+                ('list[float]', '[' + str(10**400) + ']', 'must be finite')):
+            with self.subTest(annotation=annotation):
+                lowering = emit.Lowering(dict(name='sample', library='sample.dart',
+                    source_path='sample.pyi', inline=True, form='functions', integers='int',
+                    source=f'def f(x: {annotation} = {default}) -> None: ...'))
+                with self.assertRaisesRegex(ValueError, 'sample.pyi:1:.*' + message):
+                    lowering.emit()
+                self.assertNotIn('fXDefault', lowering.members)
+        for policy in ('int', 'BigInt'):
+            for value in (-9007199254740992, 9007199254740992):
+                output = emit.Lowering(dict(name='sample', library='sample.dart',
+                    source_path='sample.pyi', inline=True, form='functions', integers=policy,
+                    source=f'def f(x: list[int] = [{value}]) -> None: ...')).emit()
+                self.assertIn('defaultValue: supplement.fXDefault', output)
+        output = emit.Lowering(dict(name='sample', library='sample.dart',
+            source_path='sample.pyi', inline=True, form='functions',
+            integers={'default': 'int', 'f.x': 'BigInt'},
+            source='def f(x: list[int] = [9007199254740993]) -> None: ...')).emit()
+        self.assertIn('HostTypes.list(HostTypes.bigInt)', output)
+
+    def test_omittable_ellipsis_default_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, r'sample.pyi:1:.*ADR.*Remove = \.\.\.'):
+            generate('def f(x: HostOptional[int] = ...) -> None: ...')
+
+    def test_required_positional_after_omittable_is_rejected(self):
+        for parameters in ('x: HostOptional[int], y: int',
+                           'x: HostOptional[int], /, y: int',
+                           'x: HostOptional[int], y: int, /'):
+            with self.subTest(parameters=parameters), self.assertRaisesRegex(
+                    ValueError, r'sample.pyi:1:.*required positional.*keyword-only'):
+                generate(f'def f({parameters}) -> None: ...')
+        for parameters in ('x: HostOptional[int], *, y: int',
+                           'y: int, x: HostOptional[int]'):
+            self.assertIn('HostTypes.omittable', generate(f'def f({parameters}) -> None: ...'))
+
+    def test_bare_tuple_requires_explicit_elements(self):
+        for annotation in ('tuple', 'list[tuple]'):
+            with self.subTest(annotation=annotation), self.assertRaisesRegex(
+                    ValueError, r'sample.pyi:1:.*bare tuple.*tuple\[\(\)\].*tuple\[int, str\]'):
+                generate(f'def f() -> {annotation}: ...')
+
     def test_type_goldens(self):
         fixture = Path(__file__).parent / 'fixtures/runtime_consumer'
         for inline, name in ((True, 'types'), (False, 'types_module')):

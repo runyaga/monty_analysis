@@ -14,11 +14,13 @@ HostCallableShape _$TypesModuleNestedShape(_$TypesModuleSupplement supplement) {
   );
 }
 final class _$TypesModuleNullableArgs {
-  const _$TypesModuleNullableArgs(this.value, this.other);
+  const _$TypesModuleNullableArgs(this.value, this.other, this.count, this.mixed);
   final List<Set<String>>? value;
   final Map<int, String>? other;
+  final int? count;
+  final int? mixed;
 }
-final _$TypesModuleNullableSignature = HostSignature.parameter(HostParameter<List<Set<String>>?>.positionalOrKeyword('value', HostTypes.nullable(HostTypes.list(HostTypes.set(HostTypes.string))), defaultValue: HostDefault<List<Set<String>>?>.value(null))).and(HostParameter<Map<int, String>?>.keywordOnly('other', HostTypes.nullable(HostTypes.map(HostTypes.intValue, HostTypes.string)), defaultValue: HostDefault<Map<int, String>?>.value(null))).returns(HostTypes.nullable(HostTypes.list(HostTypes.set(HostTypes.string))));
+final _$TypesModuleNullableSignature = HostSignature.parameter(HostParameter<List<Set<String>>?>.positionalOrKeyword('value', HostTypes.nullable(HostTypes.list(HostTypes.set(HostTypes.string))), defaultValue: HostDefault<List<Set<String>>?>.value(null))).and(HostParameter<Map<int, String>?>.keywordOnly('other', HostTypes.nullable(HostTypes.map(HostTypes.intValue, HostTypes.string)), defaultValue: HostDefault<Map<int, String>?>.value(null))).and(HostParameter<int?>.keywordOnly('count', HostTypes.nullable(HostTypes.intValue), defaultValue: HostDefault<int?>.value(null))).and(HostParameter<int?>.keywordOnly('mixed', HostTypes.nullable(HostTypes.intValue), defaultValue: HostDefault<int?>.value(1))).returns(HostTypes.nullable(HostTypes.list(HostTypes.set(HostTypes.string))));
 final _$TypesModuleNullableShape = HostCallableShape(
   parameters: _$TypesModuleNullableSignature.shape.parameters,
   result: _$TypesModuleNullableSignature.shape.result,
@@ -122,8 +124,8 @@ final class _$TypesModuleNullableDeclaration implements _$TypesModuleDeclaration
   HostCallableShape get shape => _$TypesModuleNullableShape;
   final List<Set<String>>? Function(_$TypesModuleNullableArgs args) callback;
   List<Set<String>>? call(_$TypesModuleNullableArgs args) => callback(args);
-  HostSignature<(List<Set<String>>?, Map<int, String>?), List<Set<String>>?> get signature => _$TypesModuleNullableSignature;
-  _$TypesModuleNullableArgs arguments((List<Set<String>>?, Map<int, String>?) value) => _$TypesModuleNullableArgs(value.$1, value.$2);
+  HostSignature<(((List<Set<String>>?, Map<int, String>?), int?), int?), List<Set<String>>?> get signature => _$TypesModuleNullableSignature;
+  _$TypesModuleNullableArgs arguments((((List<Set<String>>?, Map<int, String>?), int?), int?) value) => _$TypesModuleNullableArgs(value.$1.$1.$1, value.$1.$1.$2, value.$1.$2, value.$2);
 }
 final class _$TypesModuleLiteralsDeclaration implements _$TypesModuleDeclaration {
   const _$TypesModuleLiteralsDeclaration(this.callback);

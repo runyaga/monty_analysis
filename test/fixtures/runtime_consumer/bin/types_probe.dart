@@ -13,7 +13,7 @@ Future<void> checkTypes() async {
   final items = HostDefault<List<int>>.recipe(
     id: 'types.items',
     version: 1,
-    create: () => [1],
+    create: () => [-9007199254740992, 9007199254740992],
   );
   final flags = HostDefault<Set<bool>>.recipe(
     id: 'types.flags',
@@ -136,11 +136,30 @@ Future<void> checkTypes() async {
   final nullable = declarations['nullable']! as _$TypesNullableDeclaration;
   for (final parameter in nullable.shape.parameters) {
     check(parameter.type.kind == HostTypeKind.nullable, 'nullable descriptor');
-    check(parameter.defaultValue!.value == null, 'explicit None value');
-    check(!parameter.defaultValue!.isRecipe, 'None has a value default');
+    check(
+      parameter.type.arguments.single.kind != HostTypeKind.nullable,
+      'one nullable wrapper',
+    );
+    check(!parameter.defaultValue!.isRecipe, 'nullable value default');
   }
   check(
-    nullable(const _$TypesNullableArgs(null, null)) == null,
+    nullable.shape.parameters[2].type.annotation == 'int | None',
+    'canonical nullable int',
+  );
+  check(
+    nullable.shape.parameters[3].type.annotation == 'int | None',
+    'canonical mixed nullable int',
+  );
+  check(
+    nullable.shape.parameters[2].defaultValue!.value == null,
+    'explicit None value',
+  );
+  check(
+    nullable.shape.parameters[3].defaultValue!.value == 1,
+    'nullable int default',
+  );
+  check(
+    nullable(const _$TypesNullableArgs(null, null, null, 1)) == null,
     'nullable callback',
   );
   final literals = declarations['literals']! as _$TypesLiteralsDeclaration;

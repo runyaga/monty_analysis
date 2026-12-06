@@ -336,6 +336,8 @@ class Lowering:
         annotation = self.resolve(annotation)
         shape, children = self.type_parts(annotation)
         if shape == 'nullable':
+            while self.type_parts(children[0])[0] == 'nullable':
+                children = self.type_parts(children[0])[1]
             typ, child = self.descriptor(children[0])
             return typ if typ.endswith('?') else typ + '?', f'HostTypes.nullable({child})'
         if shape in ('list', 'set', 'HostOptional'):
@@ -378,6 +380,8 @@ class Lowering:
         annotation = self.resolve(annotation)
         shape, children = self.type_parts(annotation)
         if shape == 'tuple':
+            if not isinstance(annotation, ast.Subscript):
+                self.error(annotation, 'bare tuple requires fixed elements. Use tuple[()] or tuple[int, str]')
             if any(isinstance(child, ast.Constant) and child.value is Ellipsis for child in children):
                 self.error(annotation, 'host-callable declarations ADR requires fixed tuple elements. '
                            'Replace tuple[T, ...] with list[T] or tuple[T, T]')
@@ -500,6 +504,10 @@ class Lowering:
         }
         if type(value) not in compatible_types.get(shape, ()):
             self.error(node, f'default does not match {typ}; use a compatible literal or change the parameter annotation')
+        if shape == 'int':
+            self.validate_numeric_default(node, value, self.descriptor(annotation)[0])
+        elif shape == 'float':
+            self.validate_numeric_default(node, value, 'double')
         if shape in ('list', 'set'):
             for item in value:
                 self.validate_default(node, item, children[0], typ)
@@ -513,12 +521,24 @@ class Lowering:
             for item, child in zip(value, children):
                 self.validate_default(node, item, child, typ)
 
+    def validate_numeric_default(self, node, value, typ):
+        """Apply scalar numeric bounds at every descriptor depth."""
+        if typ == 'int' and abs(value) > PORTABLE_INT_LIMIT:
+            self.error(node, 'int default exceeds portable range. Use BigInt')
+        if typ == 'double':
+            try:
+                float(value)
+            except OverflowError:
+                self.error(node, 'float default must be finite')
+
     def scalar_default(self, node, typ, annotation=None):
         """Keep recipe identity in typed supplements and literals in declaration data."""
         try:
             value = ast.literal_eval(node)
         except (ValueError, TypeError, SyntaxError):
             self.error(node, 'default must be a literal or ellipsis')
+        if value is Ellipsis and annotation is not None and self.type_parts(annotation)[0] == 'HostOptional':
+            self.error(node, 'host-callable declarations ADR defines HostOptional[T] without a default. Remove = ... to preserve omission')
         if value is not Ellipsis:
             if annotation is None:
                 annotation = ast.Name(id={
@@ -551,16 +571,13 @@ class Lowering:
         elif typ in ('int', 'BigInt') and type(value) in (int, bool):
             value = int(value)
             if typ == 'int':
-                if abs(value) > PORTABLE_INT_LIMIT:
-                    self.error(node, 'int default exceeds portable range. Use BigInt')
+                self.validate_numeric_default(node, value, typ)
                 expression = str(value)
             else:
                 expression = f'BigInt.parse({quote(str(value))})'
         elif typ == 'double' and type(value) in (int, float, bool):
-            try:
-                number = float(value)
-            except OverflowError:
-                self.error(node, 'float default must be finite')
+            self.validate_numeric_default(node, value, typ)
+            number = float(value)
             expression = self.float_default(number)
         elif typ == 'String' and type(value) is str:
             expression = quote(value)
@@ -670,6 +687,7 @@ class Lowering:
             params = self.scalar_parameters(fn)
             fields = [self.identifier(arg.arg, arg, scope=('args', id(fn))) for arg, _, _ in params]
             has_recipe = False
+            positional_optional = False
             if len(set(fields)) != len(fields):
                 self.error(fn, 'Dart parameter name collision; choose distinct aliases')
             descriptors = []
@@ -680,6 +698,12 @@ class Lowering:
             for (arg, default, kind), field in zip(params, fields):
                 self.context = fn.name + '.' + arg.arg
                 typ, descriptor = self.descriptor(arg.annotation)
+                if kind in ('positionalOnly', 'positionalOrKeyword'):
+                    optional = default is not None or self.type_parts(arg.annotation)[0] == 'HostOptional'
+                    if positional_optional and not optional:
+                        self.error(arg, 'required positional parameter follows an omittable parameter or default. '
+                                   'Move required parameters first or make this parameter keyword-only with *')
+                    positional_optional = optional
                 field_type = f'List<{typ}>' if kind == 'varArgs' else f'Map<String, {typ}>' if kind == 'varKeywords' else typ
                 types.append(field_type)
                 lines.append(f'  final {field_type} {field};')

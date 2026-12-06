@@ -700,3 +700,33 @@ Plugin dependency resolution supplies the packages required by root analysis.
 The Dart suite skips one native checker test because its generated native asset is absent.
 The consumer proves declaration construction and compilation. H5 registration, dispatch, checkout evaluation and restore need later integration proof.
 No commit, staging operation or dart_monty2 edit occurs in this task.
+
+## 2026-12-05 A1 group 3 review fixes
+
+Nested nullable annotations emit one nullable descriptor and one None annotation arm.
+Recursive defaults enforce scalar integer bounds and reject integer conversions that overflow float.
+Parameter integer policies apply at every container depth. BigInt defaults retain arbitrary integer magnitude.
+HostOptional[T] rejects ellipsis defaults. Its diagnostic directs callers to remove the default and preserve omission.
+Required positional parameters after omittable parameters fail generation with an ordering or keyword-only suggestion.
+Bare tuple annotations fail generation with tuple[()] and fixed-element suggestions.
+
+Decision source: dart_monty2/docs/adr/NNNN-host-callable-declarations.md@706444b0768faa00f962f30a7de39e0850bc0fb1.
+The ADR defines an omittable parameter without a default. This generator rejects defaults on that surface.
+The runtime ordering rule lives in packages/dart_monty/lib/src/protocol/declarations/host_declaration_validation.dart.
+
+Python regressions cover all five findings, numeric boundaries, BigInt policies and valid positional ordering.
+The consumer fixture compiles nested nullable int and container descriptors for free functions and modules.
+Its checks assert canonical annotations and reject nested integer bounds and float overflow.
+Both type goldens match the generated output.
+
+Acceptance command output tails, all exit 0:
+
+- `python3 -m unittest discover -s test -p 'test*.py'`: `Ran 69 tests in 20.980s`, `OK`.
+- `python3 test/fixtures/runtime_consumer/verify.py`: `PASS: analyzer rejects generated sync callback returning Future<HostOptional<int>> (class)`.
+- `dart --suppress-analytics analyze --fatal-infos`: `Analyzing monty_analysis-a1g3...`, `No issues found!`.
+- `dart --suppress-analytics test`: `00:16 +12 ~1: All tests passed!`.
+- `git diff --check`: exit 0, no output.
+
+One native checker test skips because its generated native asset is absent.
+A concurrent standalone consumer run collided with the Python suite's temporary files. The standalone rerun passes alone.
+No staging, commit or dart_monty2 edit occurs in this task.
