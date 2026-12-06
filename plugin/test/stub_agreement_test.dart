@@ -8,6 +8,7 @@ import 'package:analyzer_testing/analysis_rule/analysis_rule.dart';
 import 'package:dart_monty/dart_monty.dart';
 import 'package:monty_analysis_plugin/src/invalid_stub.dart';
 import 'package:monty_analysis_plugin/src/stub_lexer.dart';
+import 'package:monty_analysis_plugin/src/stub_grammar.dart';
 import 'package:test/test.dart';
 
 const declaration = 'm.HostSignature.empty().returns(m.HostTypes.intValue).bindSync("reserved_slot", (_, _) => 1)';
@@ -54,6 +55,46 @@ final corpus = <String>[
   'x = 1\n     y = 2\n  z = 3',
   'x = "a" "b"',
   'x = nonsense +',
+  'import tools.sub, other as alias',
+  'from .tools import (helper, other as alias,)',
+  'from tools import *',
+  'from tools import [helper]',
+  'from tools',
+  'import (tools)',
+  'import tools as None',
+  'import',
+  'def helper(): ...',
+  'async def helper(): pass',
+  'class Outer:\n  class Inner:\n    value: int\n  def method():\n    unsupported()',
+  '@decorator(x)\nclass Box: value: int; other = 1',
+  'def helper():\n  match value:\n    case _: pass',
+  'def helper():\n  global value',
+  'def',
+  'class Box',
+  'class Box() ',
+  'async',
+  'async if True: pass',
+  'if True: x = 1; y: int',
+  'if True\n  x = 1',
+  'for a, *b in values: pass',
+  'for a: pass',
+  'with (open() as x, other() as y): pass',
+  'try:\n  pass\nexcept Error as error:\n  result = 1',
+  'a = b = 1',
+  '(a, [b, *c]) = values',
+  'a.b = 1; a[0] += 2',
+  'a += 1; b **= 2',
+  'a = lambda x: x',
+  'type Alias[T] = list[T]',
+  'type Alias =',
+  'type None = int',
+  'type Alias() = int',
+  '* = values',
+  '1 = value',
+  'match value:\n  case _: pass',
+  'print(value)',
+  'return value',
+  '"doc" b"bytes"',
 ];
 
 class StubFixture extends AnalysisRuleTest {
@@ -73,6 +114,8 @@ class StubFixture extends AnalysisRuleTest {
     final source =
         '''
 import 'package:dart_monty/dart_monty.dart' as m;
+import 'package:dart_monty/src/core/monty.dart' as m;
+import 'package:dart_monty/src/core/proto_session.dart' as m;
 const sharedStub = 'x = ?';
 void check(m.Monty pool, dynamic opaque) { $body }
 ''';
@@ -137,7 +180,7 @@ print(json.dumps(results))
           } on FormatException catch (error) {
             runtime = (offset: error.offset!, reason: error.message.split(': ').last);
           }
-          final model = StubLexer(source).check();
+          final model = StubGrammar(source).check();
           expect(model, runtime, reason: 'runtime: $source');
           expect(model == null ? null : [model.offset, model.reason], expected[index], reason: 'hostgen: $source');
         }
@@ -170,6 +213,30 @@ print(json.dumps(results))
       }
     });
   }
+  test('grammar spans and configuration associations', () async {
+    final fixture = StubFixture()..setUp();
+    try {
+      for (final body in [
+        "pool.checkout(hostBindings: $bindings, typeCheckStubs: 'from tools import *');",
+        "pool.checkoutWith(m.SessionConfig(hostBindings: $bindings, typeCheckStubs: 'from tools import *'));",
+        "pool.withSessionWith((s) {}, m.SessionConfig(hostBindings: $bindings, typeCheckStubs: 'from tools import *'));",
+        "pool.checkout(hostBindings: $bindings, externalModules: {'tools': m.ModuleRegistration.module(m.ExternalModule({}, stubs: 'from other import *'))});",
+      ]) {
+        await fixture.check(body, '*');
+      }
+      await fixture.check(
+        "pool.checkout(hostBindings: $bindings, typeCheckStubs: 'class Outer:\\n  class Inner:\\n    bad()');",
+        'b',
+      );
+      await fixture.check("pool.checkout(hostBindings: $bindings, typeCheckStubs: 'import (tools)');", '(');
+      await fixture.check(
+        "pool.checkoutWith(m.SessionConfig()); pool.checkout(hostBindings: $bindings, typeCheckStubs: 'from tools import *');",
+        '*',
+      );
+    } finally {
+      fixture.tearDown();
+    }
+  });
   test('literal decoding matches analyzer values', () {
     for (final literal in [
       r"r'a\n'",
@@ -198,19 +265,20 @@ print(json.dumps(results))
         "pool.checkout(typeCheckStubs: 'x = ?');",
         "pool.checkout(hostBindings: m.HostBindings(), typeCheckStubs: 'x = ?');",
         "pool.checkout(hostBindings: opaque, typeCheckStubs: 'x = ?');",
+        "pool.checkout(hostBindings: m.HostBindings(receivers: [m.ClassInstance(Object(), classType: m.ClassType(m.HostClass.declared('Box', type: opaque)))]), typeCheckStubs: 'from tools import *');",
         "var sharedStub = 'x = 1'; pool.checkout(hostBindings: $bindings, typeCheckStubs: sharedStub);",
         "pool.checkout(hostBindings: $bindings, typeCheckStubs: opaque);",
         "pool.checkout(hostBindings: $bindings, typeCheckStubs: 'x = \${opaque}');",
         "m.ExternalModule({}, stubs: 'x = ?');",
         "pool.checkout(hostBindings: $bindings, externalModules: {'tools': m.ModuleRegistration.module(m.ExternalModule({}, stubs: 'x = ?')), 'tools': m.ModuleRegistration.module(m.ExternalModule({}))});",
         "pool.checkout(hostBindings: $bindings, externalModules: {'tools': m.ModuleRegistration.module(m.ExternalModule({}, stubs: 'x = ?')), ...opaque});",
-        "pool.checkout(hostBindings: $bindings, typeCheckStubs: 'from tools import *');",
         "pool.checkout(hostBindings: $bindings, typeCheckStubs: 'x = nonsense +');",
       ]) {
         await fixture.check(body);
       }
       for (final body in [
         "pool.checkout(hostBindings: $bindings, typeCheckStubs: sharedStub);",
+        "pool.checkout(hostBindings: m.HostBindings(moduleFactories: {'tools': () => m.ExternalModule.declared('tools')}), typeCheckStubs: 'x = ?');",
         "pool.checkout(hostBindings: m.HostBindings(modules: [m.ExternalModule.declared('tools')]), typeCheckStubs: 'x = ?');",
         "pool.withSession((s) { pool.checkout(hostBindings: $bindings, typeCheckStubs: 'x = ?'); });",
         "final text = r'x = ?'; final b = $bindings; pool.checkout(hostBindings: b, typeCheckStubs: text);",

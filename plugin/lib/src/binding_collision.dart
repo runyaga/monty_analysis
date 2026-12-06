@@ -9,6 +9,9 @@ import 'package:analyzer/error/error.dart';
 import 'package:analyzer/source/file_source.dart';
 
 import 'declaration_facts.dart';
+import 'invalid_stub.dart' show StubCheckoutVisitor;
+import 'stub_grammar.dart';
+import 'stub_lexer.dart';
 
 class MontyBindingCollision extends AnalysisRule {
   MontyBindingCollision() : super(name: 'monty_binding_collision', description: 'Check known binding namespaces.');
@@ -35,6 +38,26 @@ class _Bindings extends RecursiveAstVisitor<void> {
   void visitCompilationUnit(CompilationUnit node) {
     if (context.currentUnit?.file.path.endsWith('.g.dart') ?? true) return;
     facts = DeclarationFacts(node);
+    node.accept(
+      StubCheckoutVisitor(context, (text, bindings, module) {
+        final grammar = StubGrammar(text.text, module);
+        if (grammar.check() != null) return;
+        facts.bounded(() {
+          final namespace = _Namespace(this)..bindings(bindings);
+          for (final symbol in grammar.symbols) {
+            final declaration = namespace.symbols[symbol.path];
+            if (declaration == null) continue;
+            final start = text.span(symbol.offset);
+            final end = text.span(symbol.offset + symbol.length - 1);
+            collisionSpan(symbol.path, nodeSpan(declaration), (
+              offset: start.offset,
+              length: end.offset + end.length - start.offset,
+            ));
+            break;
+          }
+        });
+      }),
+    );
     super.visitCompilationUnit(node);
   }
 
@@ -47,10 +70,16 @@ class _Bindings extends RecursiveAstVisitor<void> {
   }
 
   void collision(String path, AstNode first, AstNode second) {
+    collisionSpan(path, nodeSpan(first), nodeSpan(second));
+  }
+
+  DartSpan nodeSpan(AstNode node) => (offset: node.offset, length: node.length);
+  void collisionSpan(String path, DartSpan first, DartSpan second) {
     final spans = [first, second]..sort((a, b) => a.offset.compareTo(b.offset));
     if (!reported.add((spans[0].offset, spans[1].offset, path))) return;
-    rule.reportAtNode(
-      spans[1],
+    rule.reportAtOffset(
+      spans[1].offset,
+      spans[1].length,
       arguments: [path],
       contextMessages: [
         Diagnostic.forValues(

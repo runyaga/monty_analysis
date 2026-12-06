@@ -1,5 +1,6 @@
 // dart format width=120
 import 'dart:io';
+import 'dart:convert';
 
 import 'package:analyzer_testing/analysis_rule/analysis_rule.dart';
 import 'package:dart_monty/dart_monty.dart';
@@ -197,11 +198,13 @@ class CollisionFixture extends AnalysisRuleTest {
     final source =
         '''
 import 'package:dart_monty/dart_monty.dart' as m;
+import 'package:dart_monty/src/core/monty.dart' as m;
+import 'package:dart_monty/src/core/proto_session.dart' as m;
 class Codec implements m.HostCodec<Object, int> {
   int encode(Object value) => 1;
   Object decode(int payload) => Object();
 }
-void main() {
+void check(m.Monty pool) {
   final type = $typeSource;
   final declaration = ${cls()};
   final box = ${view()};
@@ -211,12 +214,14 @@ void main() {
 }
 ''';
     newFile(testFile.path, source);
+    contextFor(testFile.path).changeFile(testFile.path);
+    await contextFor(testFile.path).applyPendingFileChanges();
     final result = await resolveFile(testFile.path);
     if (!malformed) expect(result.diagnostics.where((d) => d.diagnosticCode.severity.name == 'ERROR'), isEmpty);
     final reports = result.diagnostics
         .where((d) => d.diagnosticCode.lowerCaseName.endsWith('monty_binding_collision'))
         .toList();
-    expect(reports, hasLength(path == null ? 0 : 1));
+    expect(reports, hasLength(path == null ? 0 : 1), reason: body);
     if (path == null) return;
     final report = reports.single;
     expect(report.message, 'Duplicate host declaration: $path.');
@@ -251,6 +256,147 @@ void main() {
       await fixture.check('m.HostBindings(${record.source});', path);
     });
   }
+  test('manual stub joins match checkout conflicts', () async {
+    final pool = await Monty.start();
+    try {
+      for (final (stub, bindingSource, makeBindings, expected) in <(String, String, HostBindings Function(), String?)>[
+        (
+          'def fetch(): ...',
+          'functions: [${fn('fetch')}]',
+          () => HostBindings(functions: [function('fetch')]),
+          'fetch',
+        ),
+        ('def helper(): ...', 'functions: [${fn('fetch')}]', () => HostBindings(functions: [function('fetch')]), null),
+        ('class Box: pass', 'classes: [box]', () => HostBindings(classes: [box()]), 'Box'),
+        ('class Other: pass', 'classes: [box]', () => HostBindings(classes: [box()]), null),
+        (
+          'import tools',
+          'modules: [${mod('tools')}]',
+          () => HostBindings(modules: [ExternalModule.declared('tools')]),
+          'tools',
+        ),
+        (
+          'class tools: fetch: int',
+          'modules: [${mod('tools', ', functions: [${fn('fetch')}]')}]',
+          () => HostBindings(
+            modules: [
+              ExternalModule.declared('tools', functions: [function('fetch')]),
+            ],
+          ),
+          'tools',
+        ),
+      ]) {
+        String? actual;
+        try {
+          final session = await pool.checkout(hostBindings: makeBindings(), typeCheckStubs: stub);
+          await session.close();
+        } on HostStubCollision catch (error) {
+          actual = error.path;
+          expect(error.sourceLocations, contains('host:declared/$actual:1:1'));
+          expect(error.sourceLocations.first, startsWith('host:manual:1:'));
+        }
+        expect(actual, expected, reason: stub);
+        await fixture.check(
+          'pool.checkout(hostBindings: m.HostBindings($bindingSource), typeCheckStubs: ${jsonEncode(stub)});',
+          actual,
+        );
+      }
+      for (final nested in [false, true]) {
+        for (final name in ['fetch', 'helper']) {
+          final path = nested ? 'tools.sub' : 'tools';
+          final stub = 'def $name(): ...';
+          final declared = nested
+              ? ExternalModule.declared(
+                  'tools',
+                  modules: [
+                    ExternalModule.declared(path, functions: [function('fetch')]),
+                  ],
+                )
+              : ExternalModule.declared(path, functions: [function('fetch')]);
+          final raw = ExternalModule({}, stubs: stub);
+          final module = nested ? ExternalModule({'sub': raw}) : raw;
+          String? actual;
+          try {
+            final session = await pool.checkout(
+              hostBindings: HostBindings(modules: [declared]),
+              externalModules: {'tools': ModuleRegistration.module(module)},
+            );
+            await session.close();
+          } on HostStubCollision catch (error) {
+            actual = error.path;
+            expect(error.sourceLocations.first, 'host:manual/$path.pyi:1:5');
+          } on DuplicateHostDeclaration catch (error) {
+            expect(name, 'helper');
+            expect(error.path, 'tools');
+          }
+          expect(actual, name == 'fetch' ? '$path.fetch' : null);
+          final declaration = nested
+              ? mod('tools', ', modules: [${mod(path, ', functions: [${fn('fetch')}]')}]')
+              : mod(path, ', functions: [${fn('fetch')}]');
+          final rawSource = 'm.ExternalModule({}, stubs: ${jsonEncode(stub)})';
+          await fixture.check(
+            'pool.checkout(hostBindings: m.HostBindings(modules: [$declaration]), '
+            'externalModules: {"tools": m.ModuleRegistration.module(${nested ? 'm.ExternalModule({"sub": $rawSource})' : rawSource})});',
+            actual,
+          );
+        }
+      }
+      final receiverSession = await pool.checkout(
+        hostBindings: HostBindings(receivers: [ClassInstance(Object(), classType: box())]),
+        typeCheckStubs: 'from tools import *',
+      );
+      await receiverSession.close();
+      await expectLater(
+        pool.checkout(
+          hostBindings: HostBindings(moduleFactories: {'tools': () => ExternalModule.declared('tools')}),
+          typeCheckStubs: 'from tools import *',
+        ),
+        throwsFormatException,
+      );
+      for (var i = 0; i < 2; i++) {
+        final session = await pool.checkout(
+          hostBindings: HostBindings(functions: [function('fetch')]),
+          typeCheckStubs: 'def helper(): ...',
+        );
+        await session.close();
+      }
+    } finally {
+      await pool.close();
+    }
+  });
+  test('stub association preserves checkout boundaries', () async {
+    final bound = 'm.HostBindings(functions: [${fn('fetch')}])';
+    for (final body in [
+      'pool.checkout(hostBindings: $bound); pool.checkout(typeCheckStubs: "def fetch(): ...");',
+      'pool.checkout(hostBindings: $bound, typeCheckStubs: "def helper(): ..."); '
+          'pool.checkout(hostBindings: $bound, typeCheckStubs: "def helper(): ...");',
+      'pool.checkout(hostBindings: $bound, typeCheckStubs: unknown());',
+      'pool.checkout(hostBindings: unknown(), typeCheckStubs: "def fetch(): ...");',
+      'pool.checkout(hostBindings: $bound, typeCheckStubs: "def fetch(): ...\\nfrom tools import *");',
+      'pool.checkout(hostBindings: $bound, externalModules: {"fetch": m.ModuleRegistration.module(m.ExternalModule({}, stubs: "def fetch(): ..."))});',
+      'pool.checkout(hostBindings: $bound, externalModules: {"tools": m.ModuleRegistration.module(m.ExternalModule({}, stubs: "def fetch(): ...")), ...unknown()});',
+    ]) {
+      await fixture.check(body, null);
+    }
+    for (final body in [
+      'pool.withSession((s) {}, hostBindings: $bound, typeCheckStubs: "def fetch(): ...");',
+      'final config = m.SessionConfig(hostBindings: $bound, typeCheckStubs: "def fetch(): ..."); pool.checkoutWith(config);',
+      'pool.withSessionWith((s) {}, m.SessionConfig(hostBindings: $bound, typeCheckStubs: "def fetch(): ..."));',
+      'final stub = "def fetch(): ..."; pool.checkout(hostBindings: m.HostBindings(functions: [${fn('helper')}]), typeCheckStubs: stub); '
+          'pool.checkout(hostBindings: $bound, typeCheckStubs: stub);',
+      'pool.withSession((s) { pool.checkout(hostBindings: $bound, typeCheckStubs: "def fetch(): ..."); });',
+      'pool.checkoutWith(m.SessionConfig()); pool.checkout(hostBindings: $bound, typeCheckStubs: "def fetch(): ...");',
+      'pool.checkout(hostBindings: $bound, typeCheckStubs: "def fetch(): ...");',
+    ]) {
+      await fixture.check(body, 'fetch');
+    }
+    await fixture.check(
+      'pool.checkout(hostBindings: $bound, typeCheckStubs: "def fetch(): ...");',
+      'fetch',
+      spans: [fn('fetch'), 'fetch'],
+    );
+    await fixture.check('pool.checkout(hostBindings: $bound, typeCheckStubs: );', null, malformed: true);
+  });
   test('separate bindings agree', () async {
     for (var i = 0; i < 2; i++) {
       HostBindings(functions: [function('f')]);
