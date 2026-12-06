@@ -1,6 +1,10 @@
-.
+$ python3 tool/check_only_install/test/install_test.py native/check_only/target/release/monty-check-only
+PASS provision, execute, chmod, offline cache, stdin, exit status, pin, corrupt cache, wrong hash, missing hash, missing platform
+PASS pre-launch fields and hash, early-exit stdout, blocked stdin timeout, missing response pins
+..
 ----------------------------------------------------------------------
-Ran 1 test in 1.021s
+Ran 2 tests in 9.543s
 
 OK
-PASS provision, execute, chmod, offline cache, stdin, exit status, pin, corrupt cache, wrong hash, missing hash, missing platform
+
+exit=0

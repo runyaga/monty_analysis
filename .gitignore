@@ -8,5 +8,6 @@ __pycache__/
 .seed-validation/
 native/check_only/target/
 native/check_only/comparison/target/
+native/check_only/comparison16/target/
 native/check_only/assets/
 test/fixtures/runtime_consumer/pubspec_overrides.yaml

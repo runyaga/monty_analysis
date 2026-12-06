@@ -1,0 +1,70 @@
+{
+  "capability_profile": "experimental-syntax-and-ty-display",
+  "checker_revision": "3f89dcbf82071896efb5e3ded507db4191e8d829",
+  "checker_source_hash": "937bfb9a519aefc09152522b44e936e9903b98172ed731394f66f9394a3df9db",
+  "checker_version": "1.6.0",
+  "diagnostics": [],
+  "functions": [
+    {
+      "async": false,
+      "decorators": [],
+      "parameters": [
+        {
+          "annotation": "Alias",
+          "default": null,
+          "kind": "positional_or_keyword",
+          "name": "x",
+          "resolved_annotation": {
+            "display": "Alias",
+            "representation": "ty-display-not-stable-type-schema"
+          },
+          "resolved_binding_type": {
+            "display": "Alias",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        },
+        {
+          "annotation": "Items[int]",
+          "default": null,
+          "kind": "positional_or_keyword",
+          "name": "items",
+          "resolved_annotation": {
+            "display": "Items[int]",
+            "representation": "ty-display-not-stable-type-schema"
+          },
+          "resolved_binding_type": {
+            "display": "Items[int]",
+            "representation": "ty-display-not-stable-type-schema"
+          }
+        }
+      ],
+      "qualified_name": "alias",
+      "resolved_callable": {
+        "display": "def alias(x: Alias, items: Items[int]) -> Alias",
+        "representation": "ty-display-not-stable-type-schema"
+      },
+      "return": {
+        "annotation": "Alias",
+        "resolved_type": {
+          "display": "Alias",
+          "representation": "ty-display-not-stable-type-schema"
+        }
+      },
+      "span": [
+        65,
+        117
+      ]
+    }
+  ],
+  "limitations": [
+    "Resolved types are display strings, not a structural type algebra.",
+    "Defaults are source expressions, never evaluated.",
+    "Overloads are separate source declarations, not a resolved overload set.",
+    "Exports, re-exports, inherited members and bridge compatibility are not computed."
+  ],
+  "path": "experiments/1016-pyi-signatures/fixtures/type_alias.pyi",
+  "schema": 1,
+  "source_sha256": "ff8eba870752c3332c17b0a212fe5e14daa82b54e07f3c72b5a2018c6a5c2f52",
+  "status": "extracted",
+  "unsupported": []
+}

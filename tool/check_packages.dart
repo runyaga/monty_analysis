@@ -951,7 +951,7 @@ Future<int> _checkStagedPackages(
       );
       require(
         !RegExp(
-          r'(^|/)(native|literal_check|hook|hooks|build|coverage|\.dart_tool|__pycache__|test|tool)(/|$)',
+          r'(^|/)(experiments|native|literal_check|hook|hooks|build|coverage|\.dart_tool|__pycache__|test|tool)(/|$)',
         ).hasMatch(path),
         '$name includes build or development files: $path',
       );

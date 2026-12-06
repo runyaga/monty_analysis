@@ -16,7 +16,19 @@ class SignatureTests(unittest.TestCase):
         self.assertIn(result.returncode, (0, 1), result.stderr + result.stdout)
         value = json.loads(result.stdout)
         self.assertEqual(value['checker_version'], EXPECTED_VERSION)
+        self.assertEqual(value['checker_source_hash'], {
+            '1.7.0': '47675956ec26dfa6344c7acab157fa27089ff1fd9c8c5118d2eaa6fe937ab52e',
+            '1.6.0': '937bfb9a519aefc09152522b44e936e9903b98172ed731394f66f9394a3df9db',
+        }[EXPECTED_VERSION])
         return value
+
+    def test_type_alias(self):
+        value = self.extract('type_alias.pyi')
+        self.assertEqual(value['status'], 'extracted')
+        self.assertEqual(value['unsupported'], [])
+        params = value['functions'][0]['parameters']
+        self.assertEqual(params[0]['resolved_annotation']['display'], 'Alias')
+        self.assertEqual(params[1]['resolved_annotation']['display'], 'Items[int]')
 
     def test_surface(self):
         value = self.extract('surface.pyi')

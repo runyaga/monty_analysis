@@ -29,10 +29,16 @@ The manifest itself needs a trusted distribution channel. A checksum does not au
 
 The cache key includes the platform and full digest.
 The installer verifies fresh files before installation and cached files before each launch.
-A corrupt cache fails explicitly. Missing platforms and missing hashes also fail.
+A corrupt cache fails explicitly. Missing platforms, hashes, versions, and revisions also fail.
+Before execution, the installer checks manifest pins against its supported 1.6.0 and 1.7.0 revision pairs.
+The trusted manifest binds those pins to the verified binary digest.
 The launcher checks the worker's response schema and Monty pin before forwarding stdout.
 It preserves the worker's exit code. Installer failures use exit code 2.
 The installer forwards stdin when the worker receives no arguments.
+Worker execution and output collection have a 30-second timeout.
+`CHECK_ONLY_WORKER_TIMEOUT_MS` sets a positive timeout in milliseconds.
+Timeouts kill the worker, retain captured output, and return 2.
+An early input pipe closure preserves the worker response and exit code.
 
 An AOT launcher also works:
 

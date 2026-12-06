@@ -59,4 +59,14 @@ if __name__ == '__main__':
         destination = ROOT / 'assets' / key / name
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(executables[0], destination)
+    if '--stage' in sys.argv:
+        os_name = {'Darwin': 'macos', 'Linux': 'linux', 'Windows': 'windows'}[platform.system()]
+        arch = 'arm64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x64'
+        key = f'{os_name}-{arch}'
+        if key not in TARGETS:
+            sys.exit(f'unsupported host: {key}')
+        name = 'monty-check-only' + ('.exe' if os_name == 'windows' else '')
+        destination = ROOT / 'assets' / key / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / 'target' / 'release' / name, destination)
     select()

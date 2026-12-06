@@ -1,2 +1,16 @@
-Clean copy at /var/folders/np/1bncmd4s59g9d267ywt9fzzm0000gn/T/1016-clean-consumer-wlogihju
-Dependency resolution, hook scan and AOT compilation passed.
+Clean package copy contains pubspec.yaml, pubspec.lock, bin/, test/.
+$ dart --suppress-analytics pub get --offline
+Resolving dependencies...
+Downloading packages...
+Got dependencies!
+
+exit=0
+$ dart --suppress-analytics run test/hook_graph.dart
+crypto: hook directories=0
+check_only_install: hook directories=0
+
+exit=0
+$ dart --suppress-analytics compile exe bin/check_only_install.dart -o /tmp/1016-clean-installer
+Generated: /tmp/1016-clean-installer
+
+exit=0

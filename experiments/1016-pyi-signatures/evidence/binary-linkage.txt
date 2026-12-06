@@ -1,6 +1,16 @@
 $ file native/check_only/target/release/monty-check-only
 native/check_only/target/release/monty-check-only: Mach-O 64-bit executable arm64
+
 $ otool -L native/check_only/target/release/monty-check-only
 native/check_only/target/release/monty-check-only:
 	/usr/lib/libiconv.2.dylib (compatibility version 7.0.0, current version 7.0.0)
+	/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1359.0.0)
+
+$ file native/check_only/comparison16/target/release/monty-check-only
+native/check_only/comparison16/target/release/monty-check-only: Mach-O 64-bit executable arm64
+
+$ otool -L native/check_only/comparison16/target/release/monty-check-only
+native/check_only/comparison16/target/release/monty-check-only:
+	/usr/lib/libiconv.2.dylib (compatibility version 7.0.0, current version 7.0.0)
+	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation (compatibility version 150.0.0, current version 5027.0.69)
 	/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1359.0.0)

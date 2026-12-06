@@ -1,0 +1,3 @@
+type Alias = dict[str, list[int | None]]
+type Items[T] = list[T]
+def alias(x: Alias, items: Items[int]) -> Alias: ...

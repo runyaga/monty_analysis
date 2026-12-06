@@ -4,12 +4,14 @@ import hashlib
 import http.server
 import json
 import os
+import shlex
 from pathlib import Path
 import platform
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 
 PACKAGE = Path(__file__).resolve().parents[1]
@@ -25,6 +27,62 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
 
 
 class InstallerTests(unittest.TestCase):
+    @unittest.skipIf(os.name == 'nt', 'fake worker uses a POSIX shell')
+    def test_preflight_and_worker_lifecycle(self):
+        with tempfile.TemporaryDirectory(prefix='1016-worker-') as tmp:
+            root = Path(tmp)
+            marker = root / 'executed'
+            worker = root / 'worker'
+            response = {'schema': 1, 'checker_version': '1.7.0',
+                        'checker_revision': '46a2daa8a6273216bd3969d23576bfcfa998b460',
+                        'status': 'internal-error', 'error': 'early exit'}
+            body = json.dumps(response)
+            worker.write_text('#!/bin/sh\ntouch ' + shlex.quote(str(marker)) + '\nprintf "%s\\n" ' + shlex.quote(body) + '\nexit 2\n')
+            asset = {'path': 'worker', 'sha256': hashlib.sha256(worker.read_bytes()).hexdigest(),
+                     'checker_version': response['checker_version'],
+                     'checker_revision': response['checker_revision']}
+
+            def run(entry, input_text=None, timeout_ms='1000'):
+                path = root / 'manifest.json'
+                path.write_text(json.dumps({'schema': 1, 'assets': {HOST: entry}}))
+                launcher = [os.environ['INSTALLER_EXE']] if 'INSTALLER_EXE' in os.environ else ['dart', '--suppress-analytics', 'run', str(PACKAGE / 'bin/check_only_install.dart')]
+                return subprocess.run([*launcher, '--manifest', str(path), '--cache', str(root / 'cache'), '--'],
+                                      input=input_text, capture_output=True, text=True, cwd=PACKAGE, timeout=15,
+                                      env={**os.environ, 'CHECK_ONLY_WORKER_TIMEOUT_MS': timeout_ms})
+
+            for field in ('sha256', 'checker_version', 'checker_revision'):
+                for bad in (None, '', 'invalid'):
+                    entry = {**asset, field: bad}
+                    rejected = run(entry)
+                    self.assertEqual(rejected.returncode, 2, rejected.stderr)
+                    self.assertFalse(marker.exists(), rejected.stderr)
+                entry = {key: value for key, value in asset.items() if key != field}
+                self.assertEqual(run(entry).returncode, 2)
+                self.assertFalse(marker.exists())
+            for entry in ({**asset, 'sha256': '0' * 64},
+                          {**asset, 'checker_revision': '0' * 40}):
+                self.assertEqual(run(entry).returncode, 2)
+                self.assertFalse(marker.exists())
+            early = run(asset, 'x' * 4_000_000)
+            self.assertEqual(early.returncode, 2, early.stderr)
+            self.assertEqual(json.loads(early.stdout), response)
+            self.assertTrue(marker.exists())
+            worker.write_text('#!/bin/sh\nprintf "%s\\n" ' + shlex.quote(body) + '\nsleep 5\n')
+            asset['sha256'] = hashlib.sha256(worker.read_bytes()).hexdigest()
+            start = time.monotonic()
+            hanging = run(asset, 'x' * 4_000_000, timeout_ms='200')
+            self.assertLess(time.monotonic() - start, 3)
+            self.assertEqual(hanging.returncode, 2, hanging.stderr)
+            self.assertIn('worker timed out', hanging.stderr)
+            self.assertEqual(json.loads(hanging.stdout), response)
+            worker.write_text("#!/bin/sh\nprintf '%s\\n' '{\"schema\":1}'\n")
+            asset['sha256'] = hashlib.sha256(worker.read_bytes()).hexdigest()
+            missing = run(asset)
+            self.assertEqual(missing.returncode, 2)
+            self.assertIn('pin mismatch', missing.stderr)
+            self.assertEqual(missing.stdout, '')
+            print('PASS pre-launch fields and hash, early-exit stdout, blocked stdin timeout, missing response pins')
+
     def test_install_and_refusals(self):
         with tempfile.TemporaryDirectory(prefix='1016-install-') as tmp:
             root = Path(tmp)

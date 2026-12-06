@@ -1,0 +1,11 @@
+$ git -C /Users/runyaga/dev/monty show 46a2daa8a6273216bd3969d23576bfcfa998b460:crates/monty-type-checking/src/type_check.rs | shasum -a 256
+47675956ec26dfa6344c7acab157fa27089ff1fd9c8c5118d2eaa6fe937ab52e  -
+
+$ git -C /Users/runyaga/dev/monty show 3f89dcbf82071896efb5e3ded507db4191e8d829:crates/monty-type-checking/src/type_check.rs | shasum -a 256
+410f1b49c9fef729e02ec4f9f85cee96e927eae5bd386bb736c3dde07971723f  -
+
+$ git -C /Users/runyaga/dev/monty show c707204276f017ce683061e9b8f5ee2b05243359:crates/monty-type-checking/src/type_check.rs | shasum -a 256
+410f1b49c9fef729e02ec4f9f85cee96e927eae5bd386bb736c3dde07971723f  -
+
+$ git -C /Users/runyaga/dev/monty archive 3f89dcbf82071896efb5e3ded507db4191e8d829 crates/monty-type-checking | shasum -a 256
+937bfb9a519aefc09152522b44e936e9903b98172ed731394f66f9394a3df9db  -

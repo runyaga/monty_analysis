@@ -6,6 +6,7 @@ __pycache__/
 *.py[cod]
 .DS_Store
 /.seed-validation/
+/experiments/
 /native/
 /plugin/
 /test/

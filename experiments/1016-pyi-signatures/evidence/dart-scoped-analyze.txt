@@ -1,2 +1,5 @@
-Analyzing lib, bin, test, check_only_install...
+$ dart --suppress-analytics analyze lib bin test tool/check_only_install tool/check_packages.dart
+Analyzing lib, bin, test, check_only_install, check_packages.dart...
 No issues found!
+
+exit=0

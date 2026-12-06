@@ -99,6 +99,7 @@ fn declarations(
             ),
             Stmt::Import(_)
             | Stmt::ImportFrom(_)
+            | Stmt::TypeAlias(_)
             | Stmt::AnnAssign(_)
             | Stmt::Assign(_)
             | Stmt::Expr(_)
@@ -144,6 +145,7 @@ pub fn extract(path: &str) -> Result<Value, String> {
     Ok(
         json!({"schema": 1, "status": if diagnostics.is_empty() && unsupported.is_empty() { "extracted" } else { "partial" }, "capability_profile": "experimental-syntax-and-ty-display",
         "checker_version": crate::VERSION, "checker_revision": crate::REVISION,
+        "checker_source_hash": crate::SOURCE_HASH,
         "source_sha256": format!("{:x}", Sha256::digest(source.as_bytes())),
         "path": path, "functions": functions, "unsupported": unsupported,
         "diagnostics": diagnostics,

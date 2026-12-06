@@ -1,5 +1,8 @@
-.....
+$ python3 experiments/1016-pyi-signatures/test_signatures.py native/check_only/comparison16/target/release/monty-check-only 1.6.0
+......
 ----------------------------------------------------------------------
-Ran 5 tests in 0.067s
+Ran 6 tests in 0.090s
 
 OK
+
+exit=0

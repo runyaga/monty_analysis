@@ -30,7 +30,7 @@ const REVISION: &str = "3f89dcbf82071896efb5e3ded507db4191e8d829";
 #[cfg(feature = "checker16")]
 const VERSION: &str = "1.6.0";
 #[cfg(feature = "checker16")]
-const SOURCE_HASH: &str = "410f1b49c9fef729e02ec4f9f85cee96e927eae5bd386bb736c3dde07971723f";
+const SOURCE_HASH: &str = "937bfb9a519aefc09152522b44e936e9903b98172ed731394f66f9394a3df9db";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
