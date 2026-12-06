@@ -8,11 +8,8 @@ import 'package:analyzer/analysis_rule/rule_visitor_registry.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/error/error.dart';
-import 'package:analyzer/file_system/file_system.dart';
-import 'package:yaml/yaml.dart';
 
-import 'package:monty_analysis/src/hostgen/manifest.dart';
-import 'package:monty_analysis/src/package_asset.dart';
+import 'package:monty_analysis/src/hostgen/freshness.dart';
 
 final plugin = MontyPlugin();
 
@@ -22,28 +19,7 @@ class MontyPlugin extends Plugin {
 
   @override
   Future<void> register(PluginRegistry registry) async {
-    final assets = <String, String Function()>{
-      '@monty_analysis/emit.py': (await packageAssetFile(
-        'lib/src/hostgen/emit.py',
-      )).readAsStringSync,
-      '@monty_analysis/hostgen.dart': (await packageAssetFile(
-        'lib/src/hostgen/hostgen.dart',
-      )).readAsStringSync,
-      '@monty_analysis/manifest.dart': (await packageAssetFile(
-        'lib/src/hostgen/manifest.dart',
-      )).readAsStringSync,
-      '@monty_analysis/package_asset.dart': (await packageAssetFile(
-        'lib/src/package_asset.dart',
-      )).readAsStringSync,
-      '@monty_analysis/workspace_io.dart': (await packageAssetFile(
-        'lib/src/workspace_io.dart',
-      )).readAsStringSync,
-      '@monty_analysis/pubspec.yaml': (await packageAssetFile('pubspec.yaml'))
-          .readAsStringSync,
-      '@monty_analysis/bin/hostgen.dart': (await packageAssetFile(
-        'bin/hostgen.dart',
-      )).readAsStringSync,
-    };
+    final assets = await installedToolAssets();
     registry.registerWarningRule(MontyBindings(assets));
   }
 }
@@ -100,45 +76,15 @@ class _Bindings extends SimpleAstVisitor<void> {
     return file.exists ? file.readAsStringSync() : null;
   }
 
-  List<String> owners() {
-    final unit = context.currentUnit;
-    final root = context.package?.root.path;
-    if (unit == null || root == null) return [];
-    final provider = unit.file.provider;
-    final paths = provider.pathContext;
-    final found = <String>[];
-    void walk(Folder folder) {
-      if (!folder.exists) return;
-      for (final child in folder.getChildren()) {
-        switch (child) {
-          case Folder():
-            walk(child);
-          default:
-            if (child.path.endsWith('.dart') &&
-                !child.path.endsWith('.g.dart') &&
-                provider
-                    .getFile(child.path)
-                    .readAsStringSync()
-                    .contains('@PythonStubs')) {
-              found.add(
-                paths.relative(child.path, from: root).replaceAll(r'\', '/'),
-              );
-            }
-        }
-      }
-    }
-
-    for (final directory in ['bin', 'lib']) {
-      walk(provider.getFolder(paths.join(root, directory)));
-    }
-    return found..sort();
-  }
+  FreshnessInventory get inventory => FreshnessInventory(
+    context.currentUnit!.file.provider,
+    context.package!.root.path,
+    rule.assets,
+  );
 
   void check(AstNode node) {
-    final manifest = read('hostgen.manifest.json');
-    final stale = manifest == null
-        ? ['missing manifest']
-        : staleManifest(manifest, owners: owners(), read: read);
+    if (context.currentUnit == null || context.package == null) return;
+    final stale = inventory.stale();
     if (stale.isNotEmpty) {
       rule.reportAtNode(
         node,
@@ -161,47 +107,14 @@ class _Bindings extends SimpleAstVisitor<void> {
       return;
     }
     final paths = unit.file.provider.pathContext;
-    final libraries = <String>{};
-    final manifest = read('hostgen.manifest.json');
-    if (manifest != null) {
-      try {
-        final saved = jsonDecode(manifest);
-        if (saved case {'outputs': final Map<String, Object?> outputs}) {
-          for (final path in outputs.keys) {
-            if (path.endsWith('.g.dart')) {
-              libraries.add(path.replaceFirst(RegExp(r'\.g\.dart$'), '.dart'));
-            }
-          }
-        }
-      } on FormatException {
-        // Configured libraries still receive invalid manifest diagnostics.
-      }
-    }
-    final source = read('pubspec.yaml');
-    Object? config;
-    if (source != null) {
-      try {
-        config = loadYaml(source);
-      } on YamlException {
-        // Saved libraries still receive pubspec freshness diagnostics.
-      }
-    }
-    if (config is YamlMap) {
-      final monty = config['dart_monty'];
-      if (monty is YamlMap) {
-        final modules = monty['hostgen'];
-        if (modules is YamlMap) {
-          for (final options in modules.values) {
-            if (options is YamlMap && options['library'] is String) {
-              libraries.add(options['library'] as String);
-            }
-          }
-        }
-      }
-    }
-    if (libraries.any(
-      (library) => paths.normalize(paths.join(root, library)) == unit.file.path,
-    )) {
+    final libraries = inventory.diagnosticLibraries;
+    if ((libraries.isNotEmpty &&
+            !libraries.any((path) => read(path) != null) &&
+            read('hostgen.manifest.json') != null) ||
+        libraries.any(
+          (library) =>
+              paths.normalize(paths.join(root, library)) == unit.file.path,
+        )) {
       check(node.declarations.firstOrNull ?? node);
     }
   }
@@ -236,7 +149,7 @@ class _Bindings extends SimpleAstVisitor<void> {
             ?.toStringValue()
         case final value?) {
       final manifest = read('hostgen.manifest.json');
-      if (manifest == null) return;
+      if (manifest == null || inventory.stale().isNotEmpty) return;
       Object? saved;
       try {
         saved = jsonDecode(manifest);

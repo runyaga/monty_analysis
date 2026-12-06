@@ -3,24 +3,25 @@ import 'dart:io' as io;
 
 import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer_testing/analysis_rule/analysis_rule.dart';
+import 'package:monty_analysis/src/hostgen/freshness.dart';
 import 'package:monty_analysis/src/hostgen/manifest.dart';
 import 'package:monty_analysis_plugin/main.dart';
 import 'package:test/test.dart';
 
 class BindingsFixture extends AnalysisRuleTest {
+  BindingsFixture([this.toolReaders]);
+  final Map<String, String Function()>? toolReaders;
   @override
   void setUp() {
-    rule = MontyBindings({
-      for (final entry in {
-        '@monty_analysis/emit.py': '/tool/lib/src/hostgen/emit.py',
-        '@monty_analysis/hostgen.dart': '/tool/lib/src/hostgen/hostgen.dart',
-        '@monty_analysis/manifest.dart': '/tool/lib/src/hostgen/manifest.dart',
-        '@monty_analysis/pubspec.yaml': '/tool/pubspec.yaml',
-        '@monty_analysis/bin/hostgen.dart': '/tool/bin/hostgen.dart',
-      }.entries)
-        entry.key: () =>
-            resourceProvider.getFile(entry.value).readAsStringSync(),
-    });
+    rule = MontyBindings(
+      toolReaders ??
+          {
+            for (final entry in toolAssets.entries)
+              entry.key: () => resourceProvider
+                  .getFile('/tool/${entry.value}')
+                  .readAsStringSync(),
+          },
+    );
     newPackage('dart_monty').addFile('lib/dart_monty.dart', '''
 class ExternalFunction {
   ExternalFunction(String name, int Function() callback);
@@ -39,7 +40,11 @@ class ExternalFunction {
       'pubspec.yaml':
           '''
 name: test
-${inline ? '' : '''dart_monty:
+${inline ? '''dart_monty:
+  hostgen:
+    sample:
+      supplement: lib/supplement.dart
+''' : '''dart_monty:
   hostgen:
     sample:
       library: lib/test.dart
@@ -57,16 +62,17 @@ ${inline ? '' : '''dart_monty:
     for (final entry in sources.entries) {
       newFile('$testPackageRootPath/${entry.key}', entry.value);
     }
-    final toolSources = {
-      '@monty_analysis/emit.py': ('/tool/lib/src/hostgen/emit.py', '# emitter'),
-      '@monty_analysis/pubspec.yaml': (
-        '/tool/pubspec.yaml',
-        'version: 0.160.0',
-      ),
-      '@monty_analysis/bin/hostgen.dart': ('/tool/bin/hostgen.dart', '// CLI'),
-    };
-    for (final (path, content) in toolSources.values) {
-      newFile(path, content);
+    for (final path in toolAssets.values) {
+      newFile('/tool/$path', '// tool');
+    }
+    final inventory = FreshnessInventory(
+      resourceProvider,
+      testPackageRootPath,
+      (rule as MontyBindings).assets,
+    );
+    for (final path in inventory.outputs) {
+      if (!getFile('$testPackageRootPath/$path').exists)
+        newFile('$testPackageRootPath/$path', '// generated');
     }
     newFile(
       '$testPackageRootPath/hostgen.manifest.json',
@@ -74,20 +80,8 @@ ${inline ? '' : '''dart_monty:
         'schema': 2,
         'owners': [if (inline) 'lib/test.dart'],
         'declaredNames': ['value'],
-        'inputs': {
-          for (final entry in sources.entries)
-            if (!entry.key.endsWith('.g.dart') &&
-                !entry.key.startsWith('hostgen/'))
-              entry.key: sourceHash(entry.value),
-          for (final entry in toolSources.entries)
-            entry.key: sourceHash(entry.value.$2),
-        },
-        'outputs': {
-          for (final entry in sources.entries)
-            if (entry.key.endsWith('.g.dart') ||
-                entry.key.startsWith('hostgen/'))
-              entry.key: sourceHash(entry.value),
-        },
+        'inputs': inventory.hashes(inventory.inputs),
+        'outputs': inventory.hashes(inventory.outputs),
       }),
     );
     return source;
@@ -145,12 +139,12 @@ void main() {
         );
         await fixture.expectStale(source, inline, 'outputs lib/test.g.dart');
       });
-      test('missing manifest', () async {
+      test('missing hostgen manifest', () async {
         final source = fixture.prepare(inline);
         fixture.deleteFile(
           '${fixture.testPackageRootPath}/hostgen.manifest.json',
         );
-        await fixture.expectStale(source, inline, 'missing manifest');
+        await fixture.expectStale(source, inline, 'missing hostgen manifest');
       });
       if (!inline) {
         for (final pubspec in {
@@ -238,12 +232,22 @@ void main() {
     await fixture.assertNoDiagnostics(_registration);
   });
   test('generated name detects raw registration mismatch', () async {
+    fixture.prepare(false);
     fixture.newFile(
-      '${fixture.testPackageRootPath}/hostgen.manifest.json',
-      jsonEncode({
-        'declaredNames': ['value'],
-      }),
+      '${fixture.testPackageRootPath}/lib/test.dart',
+      _registration,
     );
+    final inventory = FreshnessInventory(
+      fixture.resourceProvider,
+      fixture.testPackageRootPath,
+      (fixture.rule as MontyBindings).assets,
+    );
+    final path = '${fixture.testPackageRootPath}/hostgen.manifest.json';
+    final manifest = jsonDecode(
+      fixture.getFile(path).readAsStringSync(),
+    ) as Map<String, dynamic>;
+    manifest['inputs'] = inventory.hashes(inventory.inputs);
+    fixture.newFile(path, jsonEncode(manifest));
     await fixture.assertDiagnostics(_registration, [
       fixture.lint(
         _registration.indexOf("'value'"),

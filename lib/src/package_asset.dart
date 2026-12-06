@@ -32,12 +32,11 @@ bool isValidPackageAssetPath(String path) {
 // Asset values expose contents without filesystem handles.
 final class PackageAsset {
   PackageAsset._(this._contents);
-  final String _contents;
+  final String Function() _contents;
 
-  String readAsStringSync() => _contents;
+  String readAsStringSync() => _contents();
 }
 
 // Paths are string literals relative to the installed package root.
-Future<PackageAsset> packageAssetFile(String path) async => PackageAsset._(
-  await File.fromUri(await _packageAssetUri(path)).readAsString(),
-);
+Future<PackageAsset> packageAssetFile(String path) async =>
+    PackageAsset._(File.fromUri(await _packageAssetUri(path)).readAsStringSync);
