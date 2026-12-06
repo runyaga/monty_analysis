@@ -220,6 +220,48 @@
     },
     {
       "call": "collect(1, flag=True)",
+      "case": "cardinality-0",
+      "declaration": "collect",
+      "expected": "accepted",
+      "parameter": "items"
+    },
+    {
+      "call": "collect(1, 1, flag=True)",
+      "case": "cardinality-1",
+      "declaration": "collect",
+      "expected": "accepted",
+      "parameter": "items"
+    },
+    {
+      "call": "collect(1, 1, 1, 1, flag=True)",
+      "case": "cardinality-3",
+      "declaration": "collect",
+      "expected": "accepted",
+      "parameter": "items"
+    },
+    {
+      "call": "collect(1, flag=True)",
+      "case": "cardinality-0",
+      "declaration": "collect",
+      "expected": "accepted",
+      "parameter": "options"
+    },
+    {
+      "call": "collect(1, flag=True, unexpected=1)",
+      "case": "cardinality-1",
+      "declaration": "collect",
+      "expected": "accepted",
+      "parameter": "options"
+    },
+    {
+      "call": "collect(1, flag=True, unexpected=1, unexpected_extra=1)",
+      "case": "cardinality-2",
+      "declaration": "collect",
+      "expected": "accepted",
+      "parameter": "options"
+    },
+    {
+      "call": "collect(1, flag=True)",
       "case": "declared-call",
       "declaration": "collect",
       "expected": "accepted",

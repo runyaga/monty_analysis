@@ -331,7 +331,7 @@ def types(i: int, s: str, b: bool, f: float, raw: bytes,
             self.skipTest(result.stdout)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('PASS: generated and hand-written modules', result.stdout)
-        self.assertIn('PASS: clean, ten field mutations and ten restored runs', result.stdout)
+        self.assertIn('PASS: clean, ten field mutations, truncation mutation and eleven restored runs', result.stdout)
 
     def test_object_requires_an_explicit_descriptor(self):
         with self.assertRaisesRegex(ValueError, 'object has no runtime descriptor; use typing.Any'):

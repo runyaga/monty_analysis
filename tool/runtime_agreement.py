@@ -17,6 +17,19 @@ import tempfile
 REPO = Path(__file__).resolve().parents[1]
 DEFAULT_FIXTURE = REPO / 'test/fixtures/runtime_consumer'
 FIELDS = ('name', 'kind', 'type', 'default', 'async')
+TRUNCATION = 'truncate-items'
+TRUNCATION_PATH = ['binding', 'sample.probes[2].cardinality-3', 'result']
+FIELD_PATHS = {
+    'name': ['declarations', 0, 'name'],
+    'kind': ['declarations', 0, 'shape', 'parameters', 0, 'kind'],
+    'type': ['declarations', 0, 'shape', 'parameters', 2, 'type'],
+    'default': ['declarations', 0, 'shape', 'parameters', 0, 'default'],
+    'async': ['declarations', 0, 'shape', 'async'],
+}
+ASYNC_PATH = FIELD_PATHS['async']
+ASYNC_GENERATION_DIAGNOSTIC = (
+    'async declarations require bindAsync and HostRecovery, absent from the '
+    'dart_monty public API. Use a synchronous def until the runtime exports both names')
 
 
 def emitter():
@@ -39,11 +52,14 @@ def replace_once(source, before, after):
 
 
 def mutate(source, side, field):
+    if side == 'manual' and field == TRUNCATION:
+        return replace_once(source, 'other, items, flag',
+                            'other, items.take(1).toList(), flag')
     edits = {
         'pyi': {
             'name': ('def sample(', 'def renamed('),
             'kind': ('7, /, other', '7, other'),
-            'type': ('other: int', 'other: float'),
+            'type': ('*items: int', '*items: float'),
             'default': ('= 7', '= 8'),
             'async': ('def sample(', 'async def sample('),
         },
@@ -51,8 +67,8 @@ def mutate(source, side, field):
             'name': (".bindSync('sample'", ".bindSync('renamed'"),
             'kind': ('HostParameter.positionalOnly(',
                      'HostParameter.positionalOrKeyword('),
-            'type': ("'other', HostTypes.intValue, defaultValue: HostDefault<int>.value(2)",
-                     "'other', HostTypes.floatValue, defaultValue: HostDefault<double>.value(2.0)"),
+            'type': (".varArgs('items', HostTypes.intValue)",
+                     ".varArgs('items', HostTypes.floatValue)"),
             'default': ('HostDefault<int>.value(7)', 'HostDefault<int>.value(8)'),
             'async': ('.bindSync(', '.bindAsync('),
         },
@@ -100,6 +116,10 @@ class Agreement:
         try:
             self.generate()
         except ValueError as error:
+            if str(error).partition('MONTY_UNSUPPORTED_SOURCE ')[2] == ASYNC_GENERATION_DIAGNOSTIC:
+                return 1, 'DECLARATION REJECTION ' + json.dumps({
+                    'path': ASYNC_PATH, 'phase': 'generation',
+                    'diagnostic': ASYNC_GENERATION_DIAGNOSTIC}) + '\n'
             return 1, 'GENERATION REJECTION agreement.sample: ' + str(error) + '\n'
         compiled = command([
             'dart', '--suppress-analytics', 'compile', 'kernel',
@@ -109,9 +129,9 @@ class Agreement:
         ], self.fixture, self.env)
         if compiled.returncode:
             # H5 has no async binder. Its compiler diagnostic names the refused API.
-            if "The method 'bindAsync' isn't defined" in compiled.stdout:
-                return 1, ('DECLARATION REJECTION agreement.sample.async: '
-                           'bindAsync is absent from the runtime API\n' + compiled.stdout)
+            if async_rejection_only(compiled.stdout):
+                return 1, ('DECLARATION REJECTION ' + json.dumps({
+                    'path': ASYNC_PATH, 'phase': 'compiler'}) + '\n' + compiled.stdout)
             return 2, 'BUILD FAILURE:\n' + compiled.stdout
         observed = command([
             'dart', str(self.directory / 'observer.dill'),
@@ -127,17 +147,42 @@ def report(label, result):
     return code
 
 
+def async_rejection_only(output):
+    errors = re.findall(r'^.*Error: (.*)$', output, re.M)
+    return (len(errors) == 1 and
+            errors[0].startswith("The method 'bindAsync' isn't defined"))
+
+
 def detected(field, result):
     code, output = result
-    # Runtime and build failures never count as model disagreement.
     if code != 1 or 'RUNTIME FAILURE' in output or 'BUILD FAILURE' in output:
         return False
     if field == 'async':
-        return 'async' in output and ('REJECTION' in output or '.async:' in output)
-    return 'MODEL DIFFERENCE' in output and {
-        'name': '.declarations.', 'kind': '.kind:',
-        'type': '.type.', 'default': '.default.',
-    }[field] in output
+        lines = output.splitlines()
+        if not lines or not lines[0].startswith('DECLARATION REJECTION '):
+            return False
+        try:
+            rejection = json.loads(lines[0][len('DECLARATION REJECTION '):])
+        except ValueError:
+            return False
+        if rejection.get('path') != ASYNC_PATH:
+            return False
+        if rejection.get('phase') == 'generation':
+            return (len(lines) == 1 and rejection.get('diagnostic') ==
+                    ASYNC_GENERATION_DIAGNOSTIC)
+        return (rejection.get('phase') == 'compiler' and
+                'MODEL DIFFERENCE' not in output and async_rejection_only(output))
+    differences = []
+    for line in output.splitlines():
+        if line.startswith('MODEL DIFFERENCE '):
+            try:
+                differences.append(json.loads(line[len('MODEL DIFFERENCE '):])['path'])
+            except (ValueError, KeyError, TypeError):
+                return False
+    if field == TRUNCATION:
+        return bool(differences) and all(path == TRUNCATION_PATH for path in differences)
+    return bool(differences) and all(
+        path == FIELD_PATHS.get(field) for path in differences)
 
 
 def prove(agreement):
@@ -146,7 +191,7 @@ def prove(agreement):
     for side in ('pyi', 'manual'):
         path = agreement.contract if side == 'pyi' else agreement.manual
         original = path.read_bytes()
-        for field in FIELDS:
+        for field in FIELDS + ((TRUNCATION,) if side == 'manual' else ()):
             try:
                 path.write_text(mutate(original.decode(), side, field))
                 result = agreement.run()
@@ -159,7 +204,7 @@ def prove(agreement):
             if not accepted or restored[0]:
                 print(f'FAIL: {side}.{field} mutation proof', flush=True)
                 return 1
-    print('PASS: clean, ten field mutations and ten restored runs', flush=True)
+    print('PASS: clean, ten field mutations, truncation mutation and eleven restored runs', flush=True)
     return 0
 
 

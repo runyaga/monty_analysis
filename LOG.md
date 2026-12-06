@@ -1345,3 +1345,70 @@ No issues found!
 The generated observer also passes `dart --suppress-analytics analyze --fatal-infos` with the consumer package configuration.
 The optional native checker asset is absent, so one Dart test skips.
 No files are staged or committed.
+
+
+## 2026-12-06 A4 review fixes
+
+Defaults, literals and probe results retain runtime types and recursive values.
+Expected rejections retain exception types and full messages.
+Each model difference carries a structured path.
+Mutation proof requires the exact changed field, including its parameter index.
+Async proof accepts one compiler error or the exact generator rejection.
+Failed runtime probes report runtime failures and skip comparison.
+Variadic probes cover zero, one and three items, plus zero, one and two extra keywords.
+Extra keyword names avoid declared parameters.
+The hand-written truncation mutation requires a result difference and a clean restored control.
+Regression tests cover each finding.
+The generated probe fixture and manifest match the emitter.
+
+`python3 -m unittest discover -s test -p 'test*.py'` exits 0.
+
+```text
+.....................................................................................................................
+----------------------------------------------------------------------
+Ran 117 tests in 85.955s
+
+OK
+```
+
+`MONTY_ANALYSIS_REQUIRE_RUNTIME=1 python3 test/fixtures/runtime_consumer/verify.py` exits 0.
+
+```text
+$ dart /Users/runyaga/dev/monty_analysis-a4/test/fixtures/runtime_consumer/.dart_tool/construction-gf8jgi1v/probe.dill
+PASS: 192 accepted and rejected scanner rule inputs agree with the Python port
+PASS: 4851 generated raw, narrowed and bare stubs pass runtime scanning
+PASS: 1617 generated cases construct, bind, call and check declared hints for every function
+PASS: 591 adversarial identifier spellings with defaults and variadics in both forms and registration modes
+PASS: 12 scanner input jobs generate and 30 unsafe inputs fail before emission
+PASS: 880 literal container defaults construct and 580 invalid defaults fail generation
+PASS: generated sync callback rejects Future<int>
+```
+
+`python3 tool/runtime_agreement.py --prove` exits 0.
+
+```text
+RUN manual.truncate-items.restored exit=0
+PASS: agreement.sample frozen model, 45 binding probes, rendered stubs and get_type_hints
+PASS: clean, ten field mutations, truncation mutation and eleven restored runs
+```
+
+`dart --suppress-analytics analyze --fatal-infos` exits 0.
+
+```text
+Analyzing monty_analysis-a4...
+No issues found!
+```
+
+`dart --suppress-analytics test` exits 0.
+
+```text
+00:00 +9 ~1: test/hostgen_cli_test.dart: inline workflow freshness
+00:00 +10 ~1: test/hostgen_cli_test.dart: inline workflow freshness
+00:07 +11 ~1: test/hostgen_cli_test.dart: file workflow freshness
+00:15 +12 ~1: All tests passed!
+```
+
+The focused regression suite passes all 12 tests after the final literal-type assertion.
+The generated observer passes Dart analysis with fatal infos.
+The optional native checker asset is absent, so one Dart test skips.
+No files are staged or committed.
