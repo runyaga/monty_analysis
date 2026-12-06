@@ -12,7 +12,7 @@ Nothing in this plan is implemented before review.
 
 The 0.160 declarations plan weighs shipping 0.160 with raw APIs only, with
 declarations internal and the contract after 0.160.
-Under that outcome, every monty_analysis rule loses its input:
+Under that outcome, every rule registered in `plugin/lib/main.dart` loses its input:
 
 - Hostgen output calls `HostTypes` (`lib/src/hostgen/emit.py:553` to
   `lib/src/hostgen/emit.py:610`) and the declaration builders
@@ -27,6 +27,10 @@ Under that outcome, every monty_analysis rule loses its input:
   `HostBindings` or `ExternalModule.declared`
   (`plugin/lib/src/unproven_binding.dart:176`, `plugin/lib/src/unproven_binding.dart:206`).
 - `monty_stale_binding` and the regenerate fix check hostgen output.
+
+`monty_python_literals` (`lib/src/literal_check/rule.dart:12`) inspects raw
+feed calls, but the plugin does not register it. It is the deferred native
+checker in `docs/design/LINTER.md`.
 
 The smallest change is:
 
@@ -43,11 +47,10 @@ route, or applies after 0.160.
 
 | Change | Reason |
 | --- | --- |
-| Do not add `.pyi` class lowering | Hostgen rejects classes (`lib/src/hostgen/emit.py:701`). Lowering would target `HostClass.declared`, which becomes internal. |
+| Do not lower `.pyi` classes onto `HostClass.declared` | Hostgen rejects classes (`lib/src/hostgen/emit.py:701`). `HostClass.declared` becomes internal. The contract route for declared classes is open. |
 | Retire `monty_invalid_declaration` | It checks builder calls, which users can no longer write. |
-| Retire `monty_unproven_binding` and `monty_raw_registration` | They inspect builder descriptors and `HostBindings` contents. The contract owns declared shapes. |
 
-Retiring a rule removes its code, tests, fixtures and agreement tests in one PR.
+Retiring the rule removes its code, tests, fixtures and agreement tests in one PR.
 
 ## Changes that wait on the contract schema
 
@@ -56,14 +59,21 @@ The schema draft is `docs-draft/declaration-contract.md` on dart_monty2 branch
 
 - **Hostgen output stage.** Hostgen emits the loadable contract and typed
   adapters instead of builder calls. The adapter representation is open.
-- **Rule implementation.** The ADR allows one implementation of each
-  declaration rule, shared with the runtime. emit.py's copies go once that
-  implementation exists. The extraction prototype uses `native/check_only`.
-  Which component owns the rules is open.
-- **Freshness.** The manifest records the contract's content identity and
-  version. `hostgen --check` compares them without Python.
+- **Rule implementation.** The ADR requires one implementation of each
+  declaration rule, shared with the runtime, and Monty owns Python
+  declaration semantics. emit.py's copies go once that implementation exists.
+  The extraction prototype uses `native/check_only`, which pins Monty at
+  revision `46a2daa` (`native/check_only/Cargo.toml:13`). That pin must match
+  the 1.6.0 runtime pin.
+- **Freshness.** `hostgen --check` keeps hashing `.pyi` inputs, Dart inputs
+  and generated adapters without Python. Whether the contract's own version
+  and content identity join the manifest depends on the schema.
 - **Linter PRs 9 and 10.** Both read declarations from the contract artifact.
-- **`monty_binding_collision`.** Declared names come from the contract.
+- **`monty_binding_collision`.** Declared names come from the contract. Its
+  checkout side reads the same open routes as `monty_invalid_stub`.
+- **`monty_unproven_binding` and `monty_raw_registration`.** The ADR requires
+  advisories for recipes, codecs, dynamic registrations and `Any`. These rules
+  carry over to whatever public registration route replaces `HostBindings`.
 - **`monty_invalid_stub`.** It reads `hostBindings`, `typeCheckStubs` and
   `externalModules` from `Monty.checkout`, `Monty.withSession` and
   `SessionConfig` (`plugin/lib/src/invalid_stub.dart:162`). The public
