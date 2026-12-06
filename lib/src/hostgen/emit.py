@@ -75,6 +75,9 @@ class Lowering:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 if not node.name.isidentifier() or keyword.iskeyword(node.name):
                     self.error(node, f'invalid function name: {node.name}. Use a Python identifier that is not a Python keyword')
+            if isinstance(node, ast.arg):
+                if not node.arg.isidentifier() or keyword.iskeyword(node.arg):
+                    self.error(node, f'invalid parameter name: {node.arg}. Use a Python identifier that is not a Python keyword')
         self.members = {}
         self.union_types = {}
         self.imports = {}
@@ -322,11 +325,9 @@ class Lowering:
             if args.defaults or any(d is not None for d in args.kw_defaults) or args.vararg or args.kwarg:
                 return None
             for arg in args.posonlyargs + args.args + args.kwonlyargs:
-                self.context = node.name + '.' + arg.arg
-                if self.scalar_descriptor(arg.annotation) is None:
+                if not self.is_scalar_annotation(arg.annotation):
                     return None
-            self.context = node.name + '.return'
-            if self.scalar_descriptor(node.returns) is None:
+            if not self.is_scalar_annotation(node.returns):
                 return None
             functions.append(node)
         # Capability restrictions need the later registration adapter.
@@ -334,11 +335,18 @@ class Lowering:
             return None
         return functions
 
+    def is_scalar_annotation(self, annotation):
+        """Classify annotations without descriptor validation or context changes."""
+        return annotation is not None and ast.unparse(self.resolve(annotation)) in (
+            'int', 'str', 'bool', 'float', 'bytes', 'None', 'Any', 'object')
+
     def emit_scalar_registration(self, entries, base, module_name, module_docs):
         """Keep the pending H5 registration boundary in one emitter method."""
         job = self.job
         factory = '_$' + job['name'] + ('Functions' if job['inline'] else 'Module')
-        lines = []
+        lines = [f'abstract interface class {base} {{',
+                 '  String get name;', '  String? get docs;',
+                 '  HostCallableShape get shape;', '}']
         for entry in entries:
             method, args, result, declaration = entry['callback']
             lines += [f'final class {declaration[1]} implements {base} {{',
@@ -380,9 +388,7 @@ class Lowering:
         """Emit handler-free shapes and typed callbacks without raw registration."""
         mod = title(self.job['name'])
         base = '_$' + mod + 'Declaration'
-        lines = [f'abstract interface class {base} {{',
-                 '  String get name;', '  String? get docs;',
-                 '  HostCallableShape get shape;', '}']
+        lines = []
         entries = []
         used = set()
         for fn in functions:

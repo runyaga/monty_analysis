@@ -47,7 +47,7 @@ try:
     spec.loader.exec_module(emitter)
     for form in ('functions', 'class'):
         for annotation, dart_type, value in [('int', 'int', '1'),
-                ('None', 'void', ''), ('Any', 'MontyValue', 'const MontyNone()'),
+                ('None', '()', '()'), ('Any', 'MontyValue', 'const MontyNone()'),
                 ('int', 'BigInt', "BigInt.one")]:
             job = dict(name='negative', library='reject_future.dart',
                        source=f'from typing import Any\ndef value() -> {annotation}: ...',

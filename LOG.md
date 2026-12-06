@@ -452,3 +452,43 @@ Commands and output tails:
 - `git diff --check`: exit 0, no output.
 
 This task creates no commit and edits no dart_monty2 files.
+
+## A1 group 1 round-3 review fixes (2026-12-05)
+
+All four findings receive fixes.
+Parameter validation checks normalized AST names against Python identifier and hard keyword rules before emission.
+Regression cases cover positional, positional-only, keyword-only, variadic, defaulted, synchronous and asynchronous parameters.
+
+Scalar routing classifies annotations without descriptor validation or context changes.
+Deferred signatures accept object regardless of parameter order.
+Scalar descriptor emission rejects object at the first parameter in source order.
+Regression tests check both deferred orders, context preservation and the first scalar error location.
+
+The registration emitter owns the temporary declaration holder interface.
+A boundary regression checks that shape emission contains no holder interface when registration returns no lines.
+Both scalar goldens reflect the interface's new position.
+
+None callbacks use () and Future<()>.
+The negative analyzer checks reject Future<()> for synchronous callbacks in functions and class forms.
+A regression checks generated synchronous and asynchronous None callback signatures.
+
+Decision sources:
+
+- dart_monty2/docs/adr/NNNN-host-callable-declarations.md@706444b0768faa00f962f30a7de39e0850bc0fb1 defines None as () and Any as MontyValue.
+- dart_monty2/packages/dart_monty/docs/concepts/host-functions.md@706444b0768faa00f962f30a7de39e0850bc0fb1 requires valid Python parameter names.
+
+Commands and output tails:
+
+- `python3 -m unittest discover -s test -p 'test*.py'`: exit 0.
+  Tail: `Ran 29 tests in 3.173s`, `OK`.
+- `python3 test/fixtures/runtime_consumer/verify.py`: exit 0.
+  Tail: `PASS: analyzer rejects generated sync callback returning Future<BigInt> (class)`.
+  None checks report `Future<()>` in both forms.
+- `dart --suppress-analytics analyze --fatal-infos`: exit 0.
+  Tail: `Analyzing monty_analysis-a1...`, `No issues found!`.
+- `dart --suppress-analytics test`: exit 0.
+  Tail: `00:15 +12 ~1: All tests passed!`.
+  The native checker test skips because its native asset is absent.
+- `git diff --check`: exit 0, no output.
+
+This task creates no commit and edits no dart_monty2 files.

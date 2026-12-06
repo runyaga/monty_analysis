@@ -213,6 +213,42 @@ async def fetch(value: Value) -> bytes:
         with self.assertRaisesRegex(ValueError, 'object has no runtime descriptor; use typing.Any'):
             generate('def f(x: object) -> None: ...')
 
+    def test_routing_preserves_context_and_defers_object_validation(self):
+        for parameters in ('x: object, items: list[int]',
+                           'items: list[int], x: object'):
+            with self.subTest(parameters=parameters):
+                lowering = emit.Lowering(dict(
+                    name='sample', library='sample.dart', source_path='sample.pyi',
+                    source=f'def f({parameters}) -> None: ...',
+                    inline=True, form='functions', integers='int'))
+                lowering.context = 'unchanged'
+                self.assertIsNone(lowering.scalar_functions())
+                self.assertEqual(lowering.context, 'unchanged')
+                self.assertIn('BindingSession', lowering.emit())
+        lowering = emit.Lowering(dict(
+            name='sample', library='sample.dart', source_path='sample.pyi',
+            source='def f(x: object, y: object) -> object: ...',
+            inline=True, form='functions', integers='int'))
+        self.assertIsNotNone(lowering.scalar_functions())
+        with self.assertRaisesRegex(ValueError, 'sample.pyi:1:10:.*object has no runtime descriptor'):
+            lowering.emit()
+
+    def test_registration_boundary_owns_the_holder_interface(self):
+        class ShapesOnly(emit.Lowering):
+            def emit_scalar_registration(self, entries, base, module_name, module_docs):
+                return []
+
+        output = ShapesOnly(dict(
+            name='sample', library='sample.dart', source_path='sample.pyi',
+            source='def f() -> int: ...', inline=True, form='functions')).emit()
+        self.assertIn('final _$SampleFShape = HostCallableShape(', output)
+        self.assertNotIn('abstract interface class _$SampleDeclaration', output)
+
+    def test_none_callbacks_use_empty_records(self):
+        output = generate('def value() -> None: ...\nasync def later() -> None: ...')
+        self.assertIn('required () Function(_$SampleValueArgs args) value', output)
+        self.assertIn('required Future<()> Function(_$SampleLaterArgs args) later', output)
+
     def test_scalar_aliases_preserve_python_names(self):
         job = dict(name='sample', library='sample.dart', source_path='sample.pyi',
                    source='def switch(class_: int) -> int: ...', inline=True,
@@ -240,6 +276,14 @@ async def fetch(value: Value) -> bytes:
             with self.subTest(declaration=declaration), self.assertRaisesRegex(
                     ValueError, 'sample.pyi:1:1: MONTY_UNSUPPORTED_SOURCE invalid function name: def.*not a Python keyword'):
                 generate(f'{declaration} ｄｅｆ() -> int: ...')
+
+    def test_python_keyword_parameter_name_fails(self):
+        for parameters in ('ｄｅｆ: int', 'ｄｅｆ: int, /', '*, ｄｅｆ: int',
+                           '*ｄｅｆ: int', '**ｄｅｆ: int', 'ｄｅｆ: int = 1'):
+            for declaration in ('def', 'async def'):
+                with self.subTest(parameters=parameters, declaration=declaration), self.assertRaisesRegex(
+                        ValueError, r'sample.pyi:1:\d+: MONTY_UNSUPPORTED_SOURCE invalid parameter name: def.*not a Python keyword'):
+                    generate(f'{declaration} f({parameters}) -> int: ...')
 
     def test_sandbox_module_name_fails(self):
         for name in emit.SANDBOX_MODULE_NAMES:
