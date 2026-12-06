@@ -223,6 +223,14 @@ def types(i: int, s: str, b: bool, f: float, raw: bytes,
         self.assertIn('required BigInt Function(', output)
         self.assertNotIn('BindingCodec', output)
 
+    def test_integer_mapping_without_default_uses_bigint(self):
+        job = dict(name='sample', library='sample.dart', source_path='sample.pyi',
+                   source='def count(value: int) -> int: ...', inline=True,
+                   form='functions', integers={'count.value': 'int'})
+        output = emit.Lowering(job).emit()
+        self.assertIn("HostParameter<int>.positionalOrKeyword('value', HostTypes.intValue)", output)
+        self.assertIn('.returns(HostTypes.bigInt)', output)
+
     def test_alias_import_and_docs(self):
         output = generate('from typing import Any as Value\ndef fetch(value: Value) -> bytes:\n    """Return the payload."""\n    ...')
         self.assertIn('final MontyValue value;', output)
