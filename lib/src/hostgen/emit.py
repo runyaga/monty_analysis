@@ -1358,6 +1358,13 @@ def agreement_probes(job, nominal_values=None):
         if any(value is None for value in values.values()):
             continue
 
+        extra_keywords = []
+        candidate = 'unexpected'
+        while len(extra_keywords) < 2:
+            if candidate not in values:
+                extra_keywords.append(candidate)
+            candidate += '_extra'
+
         def call(changed=None, value=None, omitted=()):
             arguments = []
             positional = any(kind == 'varArgs' and arg is changed for arg, _, kind in parameters)
@@ -1376,10 +1383,23 @@ def agreement_probes(job, nominal_values=None):
                         arguments.append(expression)
                 elif kind == 'varKeywords':
                     if arg is changed:
-                        arguments.append('unexpected=' + expression)
+                        arguments.append(extra_keywords[0] + '=' + expression)
                 else:
                     arguments.append(arg.arg + '=' + expression)
             return fn.name + '(' + ', '.join(arguments) + ')'
+
+        # Exercise each variadic cardinality without changing fixed arguments.
+        for arg, _, kind in parameters:
+            if kind not in ('varArgs', 'varKeywords'):
+                continue
+            for count in ((0, 1, 3) if kind == 'varArgs' else (0, 1, 2)):
+                expression = ', '.join(
+                    ('' if kind == 'varArgs' or index == 0 else extra_keywords[index] + '=')
+                    + values[arg.arg] for index in range(count))
+                base = call(arg, expression) if count else call()
+                rows.append(dict(declaration=fn.name, parameter=arg.arg,
+                                 case=f'cardinality-{count}', call=base,
+                                 expected='accepted'))
 
         rows.append(dict(declaration=fn.name, parameter=None, case='declared-call',
                          call=call(), expected='accepted'))

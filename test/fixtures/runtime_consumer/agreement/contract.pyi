@@ -1,0 +1,3 @@
+def sample(value: int = 7, /, other: int = 2, *items: int, flag: bool = False, **options: int) -> str:
+    """Describe bound arguments."""
+    ...

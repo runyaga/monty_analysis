@@ -1,0 +1,270 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:dart_monty/dart_monty.dart';
+import 'package:dart_monty/src/core/host_answers.dart' show HostModules;
+import 'package:dart_monty/src/core/host_bindings.dart' show FrozenHostBindings;
+
+// AGREEMENT_DECLARATIONS
+
+int calls = 0;
+String record(List<Object?> arguments) {
+  calls++;
+  return jsonEncode(arguments);
+}
+
+Object? canonical(Object? value) => {
+  'runtimeType': '${value.runtimeType}',
+  'value': switch (value) {
+    MontyList(:final items) => items.map(canonical).toList(),
+    MontyTuple(:final items) => items.map(canonical).toList(),
+    MontySet(:final items) || MontyFrozenSet(:final items) =>
+      (items.map(canonical).toList()
+        ..sort((a, b) => jsonEncode(a).compareTo(jsonEncode(b)))),
+    MontyDict(:final pairs) =>
+      (pairs.map((pair) => [canonical(pair.$1), canonical(pair.$2)]).toList()
+        ..sort((a, b) => jsonEncode(a[0]).compareTo(jsonEncode(b[0])))),
+    MontyValue() => canonical(value.toDart()),
+    Map() =>
+      (value.entries
+          .map((entry) => [canonical(entry.key), canonical(entry.value)])
+          .toList()
+        ..sort((a, b) => jsonEncode(a[0]).compareTo(jsonEncode(b[0])))),
+    Set() =>
+      (value.map(canonical).toList()
+        ..sort((a, b) => jsonEncode(a).compareTo(jsonEncode(b)))),
+    Iterable() => value.map(canonical).toList(),
+    BigInt() => value.toString(),
+    double() => value.toString(),
+    _ => value,
+  },
+};
+
+Map<String, Object?> typeModel(HostType<Object?> type) => {
+  'kind': type.kind.name,
+  'annotation': type.annotation,
+  'representation': '${type.representation}',
+  'arguments': type.arguments.map(typeModel).toList(),
+  'literals': type.literals.map(canonical).toList(),
+  'qualifiedName': type.qualifiedName,
+  'codecId': type.codecId,
+  'codecVersion': type.codecVersion,
+  'callable': type.callableShape == null
+      ? null
+      : shapeModel(type.callableShape!),
+};
+
+Map<String, Object?> shapeModel(HostCallableShape shape) => {
+  'async': shape.isAsync,
+  'return': typeModel(shape.result),
+  'overloads': shape.overloads.map(shapeModel).toList(),
+  'parameters': [
+    for (final parameter in shape.parameters)
+      {
+        'name': parameter.name,
+        'kind': parameter.kind.name,
+        'type': typeModel(parameter.type),
+        'default': switch (parameter.defaultValue) {
+          null => null,
+          final marker when marker.isRecipe => {
+            'id': marker.id,
+            'version': marker.version,
+          },
+          final marker => {'value': canonical(marker.value)},
+        },
+      },
+  ],
+};
+
+Map<String, Object?> functionModel(ExternalFunction function) => {
+  'name': function.name,
+  'docs': function.docstring,
+  'shape': shapeModel(
+    FrozenHostBindings.declarationOf(function) ??
+        (throw StateError('Missing frozen declaration: ${function.name}')),
+  ),
+};
+
+void difference(List<Object> path, Object? generated, Object? manual) {
+  stderr.writeln(
+    'MODEL DIFFERENCE ${jsonEncode({'path': path, 'generated': generated, 'manual': manual})}',
+  );
+  if (exitCode != 2) exitCode = 1;
+}
+
+void compare(List<Object> path, Object? generated, Object? manual) {
+  // Declaration fields and probe results retain complete typed values.
+  if ((path.first == 'declarations' &&
+          const {
+            'name',
+            'kind',
+            'type',
+            'default',
+            'async',
+          }.contains(path.last)) ||
+      (path.length == 3 && path.first == 'binding' && path.last == 'result')) {
+    if (jsonEncode(generated) != jsonEncode(manual)) {
+      difference(path, generated, manual);
+    }
+  } else if (generated is Map && manual is Map) {
+    final keys = {...generated.keys, ...manual.keys};
+    for (final key in keys) {
+      if (!generated.containsKey(key) || !manual.containsKey(key)) {
+        difference([...path, key as String], generated[key], manual[key]);
+      } else {
+        compare([...path, key as String], generated[key], manual[key]);
+      }
+    }
+  } else if (generated is List && manual is List) {
+    if (generated.length != manual.length) {
+      difference([...path, 'length'], generated.length, manual.length);
+    }
+    for (
+      var index = 0;
+      index < generated.length && index < manual.length;
+      index++
+    ) {
+      compare([...path, index], generated[index], manual[index]);
+    }
+  } else if (generated != manual) {
+    difference(path, generated, manual);
+  }
+}
+
+void compareSnapshots(
+  Map<String, Object?> generated,
+  Map<String, Object?> manual,
+) {
+  compare(['declarations'], generated['declarations'], manual['declarations']);
+  if (exitCode == 0) {
+    for (final field in ['stubs', 'globalStubs', 'hints']) {
+      compare([field], generated[field], manual[field]);
+    }
+  }
+  final left = generated['binding'] as Map<String, Object?>;
+  final right = manual['binding'] as Map<String, Object?>;
+  for (final label in {...left.keys, ...right.keys}) {
+    // A missing result marks a failed probe, which has its own runtime report.
+    if (left.containsKey(label) && right.containsKey(label)) {
+      compare(['binding', label], left[label], right[label]);
+    }
+  }
+}
+
+Future<Map<String, Object?>> observe(
+  Monty pool,
+  ExternalModule module,
+  List<Map<String, dynamic>> probes,
+  String side,
+) async {
+  final bindings = HostBindings(modules: [module]);
+  final frozen = FrozenHostBindings(bindings);
+  final modules = await frozen.modules({});
+  final functions = <ExternalFunction>[];
+  final stubs = <String, String?>{};
+  HostModules.visitCallables(modules, (_, function) => functions.add(function));
+  HostModules.visitStubs(modules, (path, source) => stubs[path] = source);
+  final snapshot = <String, Object?>{
+    'declarations': functions.map(functionModel).toList(),
+    'stubs': stubs,
+    'globalStubs': frozen.stubs(null),
+  };
+  await pool.withSession((session) async {
+    await session.feedRun(
+      'import agreement\nfrom typing import get_type_hints',
+    );
+    final hints = <String, Object?>{};
+    for (final function in functions) {
+      final value = await session.feedRun(
+        'repr(get_type_hints(${function.name}))',
+      );
+      hints[function.name] = canonical(value);
+    }
+    snapshot['hints'] = hints;
+    final results = <String, Object?>{};
+    for (final (index, probe) in probes.indexed) {
+      final name = probe['declaration'] as String;
+      final label = '$name.probes[$index].${probe['case']}';
+      final call = 'agreement.${probe['call']}';
+      final expected = probe['expected'] as String;
+      calls = 0;
+      try {
+        final value = await session.feedRun(
+          expected == 'accepted'
+              ? call
+              : 'try:\n    $call\n    result = "accepted"\n'
+                    'except TypeError as error:\n'
+                    '    result = (type(error).__name__, str(error))\nresult',
+        );
+        if (expected != 'accepted' &&
+            (value is! MontyTuple ||
+                value.items.first != const MontyString('TypeError') ||
+                calls != 0)) {
+          difference(
+            ['binding', side, label, 'expected'],
+            'TypeError with zero callbacks',
+            {'result': canonical(value), 'calls': calls},
+          );
+        }
+        if (expected == 'accepted' && calls != 1) {
+          difference(['binding', side, label, 'callbacks'], calls, 1);
+        }
+        results[label] = {'result': canonical(value), 'calls': calls};
+      } catch (error, stack) {
+        stderr.writeln('RUNTIME FAILURE $side.$label: $error\n$stack');
+        exitCode = 2;
+      }
+    }
+    snapshot['binding'] = results;
+  }, hostBindings: bindings);
+  return snapshot;
+}
+
+Future<void> main(List<String> arguments) async {
+  final probes =
+      (jsonDecode(File(arguments.single).readAsStringSync()) as Map)['probes']
+          as List;
+  final rows = probes.cast<Map<String, dynamic>>();
+  try {
+    await Monty.withPool(
+      (pool) async {
+        final generated = await observe(
+          pool,
+          generatedModule(),
+          [],
+          'generated',
+        );
+        final manual = await observe(pool, manualModule(), [], 'manual');
+        compareSnapshots(generated, manual);
+        if (exitCode == 0) {
+          final generatedCalls = await observe(
+            pool,
+            generatedModule(),
+            rows,
+            'generated',
+          );
+          final manualCalls = await observe(
+            pool,
+            manualModule(),
+            rows,
+            'manual',
+          );
+          compareSnapshots(generatedCalls, manualCalls);
+        }
+      },
+      maxProcesses: 1,
+      workerLocation: Platform.environment['DART_MONTY_WORKER'],
+    );
+  } catch (error, stack) {
+    stderr.writeln(
+      'RUNTIME FAILURE construction/session/hints: $error\n$stack',
+    );
+    exitCode = 2;
+  }
+  if (exitCode == 0) {
+    print(
+      'PASS: agreement.sample frozen model, ${rows.length} binding probes, '
+      'rendered stubs and get_type_hints',
+    );
+  }
+}

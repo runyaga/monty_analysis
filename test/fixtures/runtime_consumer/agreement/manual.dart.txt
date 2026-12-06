@@ -1,0 +1,23 @@
+ExternalModule manualModule() => ExternalModule.declared(
+  'agreement',
+  functions: [
+    HostSignature.parameter(
+      const HostParameter.positionalOnly(
+        'value', HostTypes.intValue, defaultValue: HostDefault<int>.value(7),
+      ),
+    )
+    .and(const HostParameter.positionalOrKeyword(
+      'other', HostTypes.intValue, defaultValue: HostDefault<int>.value(2),
+    ))
+    .varArgs('items', HostTypes.intValue)
+    .and(const HostParameter.keywordOnly(
+      'flag', HostTypes.boolean, defaultValue: HostDefault<bool>.value(false),
+    ))
+    .varKeywords('options', HostTypes.intValue)
+    .returns(HostTypes.string)
+    .bindSync('sample', (_, args) {
+      final ((((value, other), items), flag), options) = args;
+      return record([value, other, items, flag, options]);
+    }, docstring: 'Describe bound arguments.'),
+  ],
+);

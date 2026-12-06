@@ -1,0 +1,5 @@
+ExternalModule generatedModule() => _$agreementModule(
+  CALLBACK: (_, args) => record([
+    args.value, args.other, args.items, args.flag, args.options,
+  ]),
+);

@@ -1189,3 +1189,226 @@ The optional native checker asset is absent, so one Dart test skips.
 No files are staged or committed.
 No tracked files in `dart_monty2` change.
 Its existing untracked `packages/dart_monty_core/` directory remains untouched.
+
+
+## 2026-12-06 A4 runtime and checker agreement
+
+The standalone tool compares generated and hand-written registrations in real runtime sessions.
+Runtime proof stays outside hostgen's production API.
+The fixture covers all five parameter kinds, defaults, documentation, converted arguments and hints.
+The runner compares frozen declarations, rendered stubs, hint contents and 39 agreement probes on both registrations.
+Model differences stop incompatible probe calls.
+Runtime exceptions use exit 2 and never count as mutation detection.
+Named model differences and async declaration rejections use exit 1.
+Each restored control regenerates its bindings and executes every probe.
+Temporary mutation sources and generated artifacts stay under `.dart_tool`.
+The unittest consumer invokes `verify.py`, which requires the complete mutation proof.
+
+Decision source: `dart_monty2/docs/adr/NNNN-host-callable-declarations.md@8d5e6de251a9eb7361eb478c1211411636b8ffbd`.
+No prior runner-specific decision found.
+Runtime source: `dart_monty2@0733ec9d3`.
+The ADR describes async declarations, but this runtime exports only `bindSync`.
+Both async controls prove named rejection rather than successful async execution.
+The runtime checkout has no tracked changes.
+Its existing untracked `packages/dart_monty_core/` directory remains untouched.
+
+Hand-written source count: 460 added lines, including tests and excluding fixtures and LOG.md.
+The count includes blank lines in the three new source files and one assertion in `test/test_emit.py`.
+
+An initial concurrent verifier attempt exits 253 after two processes write the same kernel output.
+The serial required-runtime acceptance run below exits 0.
+
+### Standalone agreement proof
+
+`python3 tool/runtime_agreement.py --prove` exits 0.
+
+```text
+RUN clean exit=0
+PASS: agreement.sample frozen model, 39 binding probes, rendered stubs and get_type_hints
+RUN pyi.name.mutated exit=1
+MODEL DIFFERENCE agreement.sample.declarations.agreement.renamed: generated={"name":"agreement.renamed","docs":"Describe bound arguments.","shape":{"async":false,"return":{"kind":"string","annotation":"str","representation":"String","arguments":[],"literals":[],"qualifiedName":null,"codecId":null,"codecVersion":null,"callable":null},"overloads":[],"parameters":[{"name":"value","kind":"positionalOnly","type":{"kind":"intValue","annotation":"int","representation":"int","arguments":[],"literals":[],"qualifiedName":null,"codecId":null,"codecVersion":null,"callable":null},"default":{"value":"7"}},{"name":"other","kind":"positionalOrKeyword","type":{"kind":"intValue","annotation":"int","representation":"int","arguments":[],"literals":[],"qualifiedName":null,"codecId":null,"codecVersion":null,"callable":null},"default":{"value":"2"}},{"name":"items","kind":"varArgs","type":{"kind":"intValue","annotation":"int","representation":"int","arguments":[],"literals":[],"qualifiedName":null,"codecId":null,"codecVersion":null,"callable":null},"default":null},{"name":"flag","kind":"keywordOnly","type":{"kind":"boolean","annotation":"bool","representation":"bool","arguments":[],"literals":[],"qualifiedName":null,"codecId":null,"codecVersion":null,"callable":null},"default":{"value":"false"}},{"name":"options","kind":"varKeywords","type":{"kind":"intValue","annotation":"int","representation":"int","arguments":[],"literals":[],"qualifiedName":null,"codecId":null,"codecVersion":null,"callable":null},"default":null}]}} manual=null
+MODEL DIFFERENCE agreement.sample.declarations.agreement.sample: generated=null manual={"name":"agreement.sample","docs":"Describe bound arguments.","shape":{"async":false,"return":{"kind":"string","annotation":"str","representation":"String","arguments":[],"literals":[],"qualifiedName":null,"codecId":null,"codecVersion":null,"callable":null},"overloads":[],"parameters":[{"name":"value","kind":"positionalOnly","type":{"kind":"intValue","annotation":"int","representation":"int","arguments":[],"literals":[],"qualifiedName":null,"codecId":null,"codecVersion":null,"callable":null},"default":{"value":"7"}},{"name":"other","kind":"positionalOrKeyword","type":{"kind":"intValue","annotation":"int","representation":"int","arguments":[],"literals":[],"qualifiedName":null,"codecId":null,"codecVersion":null,"callable":null},"default":{"value":"2"}},{"name":"items","kind":"varArgs","type":{"kind":"intValue","annotation":"int","representation":"int","arguments":[],"literals":[],"qualifiedName":null,"codecId":null,"codecVersion":null,"callable":null},"default":null},{"name":"flag","kind":"keywordOnly","type":{"kind":"boolean","annotation":"bool","representation":"bool","arguments":[],"literals":[],"qualifiedName":null,"codecId":null,"codecVersion":null,"callable":null},"default":{"value":"false"}},{"name":"options","kind":"varKeywords","type":{"kind":"intValue","annotation":"int","representation":"int","arguments":[],"literals":[],"qualifiedName":null,"codecId":null,"codecVersion":null,"callable":null},"default":null}]}}
+MODEL DIFFERENCE agreement.sample.stubs.agreement: generated="from typing import Any, Callable, Literal, Optional, Union, overload\ndef renamed(value: int = ..., /, other: int = ..., *items: int, flag: bool = ..., **options: int) -> str: ..." manual="from typing import Any, Callable, Literal, Optional, Union, overload\ndef sample(value: int = ..., /, other: int = ..., *items: int, flag: bool = ..., **options: int) -> str: ..."
+MODEL DIFFERENCE agreement.sample.hints.agreement.renamed: generated="MontyString({'value': <class 'int'>, 'other': <class 'int'>, 'items': <class 'int'>, 'flag': <class 'bool'>, 'options': <class 'int'>, 'return': <class 'str'>})" manual=null
+MODEL DIFFERENCE agreement.sample.hints.agreement.sample: generated=null manual="MontyString({'value': <class 'int'>, 'other': <class 'int'>, 'items': <class 'int'>, 'flag': <class 'bool'>, 'options': <class 'int'>, 'return': <class 'str'>})"
+RUN pyi.name.restored exit=0
+PASS: agreement.sample frozen model, 39 binding probes, rendered stubs and get_type_hints
+RUN pyi.kind.mutated exit=1
+MODEL DIFFERENCE agreement.sample.declarations.agreement.sample.shape.parameters[0].kind: generated="positionalOrKeyword" manual="positionalOnly"
+MODEL DIFFERENCE agreement.sample.stubs.agreement: generated="from typing import Any, Callable, Literal, Optional, Union, overload\ndef sample(value: int = ..., other: int = ..., *items: int, flag: bool = ..., **options: int) -> str: ..." manual="from typing import Any, Callable, Literal, Optional, Union, overload\ndef sample(value: int = ..., /, other: int = ..., *items: int, flag: bool = ..., **options: int) -> str: ..."
+RUN pyi.kind.restored exit=0
+PASS: agreement.sample frozen model, 39 binding probes, rendered stubs and get_type_hints
+RUN pyi.type.mutated exit=1
+MODEL DIFFERENCE agreement.sample.declarations.agreement.sample.shape.parameters[1].type.kind: generated="floatValue" manual="intValue"
+MODEL DIFFERENCE agreement.sample.declarations.agreement.sample.shape.parameters[1].type.annotation: generated="float" manual="int"
+MODEL DIFFERENCE agreement.sample.declarations.agreement.sample.shape.parameters[1].type.representation: generated="double" manual="int"
+MODEL DIFFERENCE agreement.sample.declarations.agreement.sample.shape.parameters[1].default.value: generated="2.0" manual="2"
+MODEL DIFFERENCE agreement.sample.stubs.agreement: generated="from typing import Any, Callable, Literal, Optional, Union, overload\ndef sample(value: int = ..., /, other: float = ..., *items: int, flag: bool = ..., **options: int) -> str: ..." manual="from typing import Any, Callable, Literal, Optional, Union, overload\ndef sample(value: int = ..., /, other: int = ..., *items: int, flag: bool = ..., **options: int) -> str: ..."
+MODEL DIFFERENCE agreement.sample.hints.agreement.sample: generated="MontyString({'value': <class 'int'>, 'other': <class 'float'>, 'items': <class 'int'>, 'flag': <class 'bool'>, 'options': <class 'int'>, 'return': <class 'str'>})" manual="MontyString({'value': <class 'int'>, 'other': <class 'int'>, 'items': <class 'int'>, 'flag': <class 'bool'>, 'options': <class 'int'>, 'return': <class 'str'>})"
+RUN pyi.type.restored exit=0
+PASS: agreement.sample frozen model, 39 binding probes, rendered stubs and get_type_hints
+RUN pyi.default.mutated exit=1
+MODEL DIFFERENCE agreement.sample.declarations.agreement.sample.shape.parameters[0].default.value: generated="8" manual="7"
+RUN pyi.default.restored exit=0
+PASS: agreement.sample frozen model, 39 binding probes, rendered stubs and get_type_hints
+RUN pyi.async.mutated exit=1
+GENERATION REJECTION agreement.sample: /Users/runyaga/dev/monty_analysis-a4/test/fixtures/runtime_consumer/.dart_tool/agreement-40ocum2m/contract.pyi:1:1: MONTY_UNSUPPORTED_SOURCE async declarations require bindAsync and HostRecovery, absent from the dart_monty public API. Use a synchronous def until the runtime exports both names
+RUN pyi.async.restored exit=0
+PASS: agreement.sample frozen model, 39 binding probes, rendered stubs and get_type_hints
+RUN manual.name.mutated exit=1
+MODEL DIFFERENCE agreement.sample.declarations.agreement.sample: generated={"name":"agreement.sample","docs":"Describe bound arguments.","shape":{"async":false,"return":{"kind":"string","annotation":"str","representation":"String","arguments":[],"literals":[],"qualifiedName":null,"codecId":null,"codecVersion":null,"callable":null},"overloads":[],"parameters":[{"name":"value","kind":"positionalOnly","type":{"kind":"intValue","annotation":"int","representation":"int","arguments":[],"literals":[],"qualifiedName":null,"codecId":null,"codecVersion":null,"callable":null},"default":{"value":"7"}},{"name":"other","kind":"positionalOrKeyword","type":{"kind":"intValue","annotation":"int","representation":"int","arguments":[],"literals":[],"qualifiedName":null,"codecId":null,"codecVersion":null,"callable":null},"default":{"value":"2"}},{"name":"items","kind":"varArgs","type":{"kind":"intValue","annotation":"int","representation":"int","arguments":[],"literals":[],"qualifiedName":null,"codecId":null,"codecVersion":null,"callable":null},"default":null},{"name":"flag","kind":"keywordOnly","type":{"kind":"boolean","annotation":"bool","representation":"bool","arguments":[],"literals":[],"qualifiedName":null,"codecId":null,"codecVersion":null,"callable":null},"default":{"value":"false"}},{"name":"options","kind":"varKeywords","type":{"kind":"intValue","annotation":"int","representation":"int","arguments":[],"literals":[],"qualifiedName":null,"codecId":null,"codecVersion":null,"callable":null},"default":null}]}} manual=null
+MODEL DIFFERENCE agreement.sample.declarations.agreement.renamed: generated=null manual={"name":"agreement.renamed","docs":"Describe bound arguments.","shape":{"async":false,"return":{"kind":"string","annotation":"str","representation":"String","arguments":[],"literals":[],"qualifiedName":null,"codecId":null,"codecVersion":null,"callable":null},"overloads":[],"parameters":[{"name":"value","kind":"positionalOnly","type":{"kind":"intValue","annotation":"int","representation":"int","arguments":[],"literals":[],"qualifiedName":null,"codecId":null,"codecVersion":null,"callable":null},"default":{"value":"7"}},{"name":"other","kind":"positionalOrKeyword","type":{"kind":"intValue","annotation":"int","representation":"int","arguments":[],"literals":[],"qualifiedName":null,"codecId":null,"codecVersion":null,"callable":null},"default":{"value":"2"}},{"name":"items","kind":"varArgs","type":{"kind":"intValue","annotation":"int","representation":"int","arguments":[],"literals":[],"qualifiedName":null,"codecId":null,"codecVersion":null,"callable":null},"default":null},{"name":"flag","kind":"keywordOnly","type":{"kind":"boolean","annotation":"bool","representation":"bool","arguments":[],"literals":[],"qualifiedName":null,"codecId":null,"codecVersion":null,"callable":null},"default":{"value":"false"}},{"name":"options","kind":"varKeywords","type":{"kind":"intValue","annotation":"int","representation":"int","arguments":[],"literals":[],"qualifiedName":null,"codecId":null,"codecVersion":null,"callable":null},"default":null}]}}
+MODEL DIFFERENCE agreement.sample.stubs.agreement: generated="from typing import Any, Callable, Literal, Optional, Union, overload\ndef sample(value: int = ..., /, other: int = ..., *items: int, flag: bool = ..., **options: int) -> str: ..." manual="from typing import Any, Callable, Literal, Optional, Union, overload\ndef renamed(value: int = ..., /, other: int = ..., *items: int, flag: bool = ..., **options: int) -> str: ..."
+MODEL DIFFERENCE agreement.sample.hints.agreement.sample: generated="MontyString({'value': <class 'int'>, 'other': <class 'int'>, 'items': <class 'int'>, 'flag': <class 'bool'>, 'options': <class 'int'>, 'return': <class 'str'>})" manual=null
+MODEL DIFFERENCE agreement.sample.hints.agreement.renamed: generated=null manual="MontyString({'value': <class 'int'>, 'other': <class 'int'>, 'items': <class 'int'>, 'flag': <class 'bool'>, 'options': <class 'int'>, 'return': <class 'str'>})"
+RUN manual.name.restored exit=0
+PASS: agreement.sample frozen model, 39 binding probes, rendered stubs and get_type_hints
+RUN manual.kind.mutated exit=1
+MODEL DIFFERENCE agreement.sample.declarations.agreement.sample.shape.parameters[0].kind: generated="positionalOnly" manual="positionalOrKeyword"
+MODEL DIFFERENCE agreement.sample.stubs.agreement: generated="from typing import Any, Callable, Literal, Optional, Union, overload\ndef sample(value: int = ..., /, other: int = ..., *items: int, flag: bool = ..., **options: int) -> str: ..." manual="from typing import Any, Callable, Literal, Optional, Union, overload\ndef sample(value: int = ..., other: int = ..., *items: int, flag: bool = ..., **options: int) -> str: ..."
+RUN manual.kind.restored exit=0
+PASS: agreement.sample frozen model, 39 binding probes, rendered stubs and get_type_hints
+RUN manual.type.mutated exit=1
+MODEL DIFFERENCE agreement.sample.declarations.agreement.sample.shape.parameters[1].type.kind: generated="intValue" manual="floatValue"
+MODEL DIFFERENCE agreement.sample.declarations.agreement.sample.shape.parameters[1].type.annotation: generated="int" manual="float"
+MODEL DIFFERENCE agreement.sample.declarations.agreement.sample.shape.parameters[1].type.representation: generated="int" manual="double"
+MODEL DIFFERENCE agreement.sample.declarations.agreement.sample.shape.parameters[1].default.value: generated="2" manual="2.0"
+MODEL DIFFERENCE agreement.sample.stubs.agreement: generated="from typing import Any, Callable, Literal, Optional, Union, overload\ndef sample(value: int = ..., /, other: int = ..., *items: int, flag: bool = ..., **options: int) -> str: ..." manual="from typing import Any, Callable, Literal, Optional, Union, overload\ndef sample(value: int = ..., /, other: float = ..., *items: int, flag: bool = ..., **options: int) -> str: ..."
+MODEL DIFFERENCE agreement.sample.hints.agreement.sample: generated="MontyString({'value': <class 'int'>, 'other': <class 'int'>, 'items': <class 'int'>, 'flag': <class 'bool'>, 'options': <class 'int'>, 'return': <class 'str'>})" manual="MontyString({'value': <class 'int'>, 'other': <class 'float'>, 'items': <class 'int'>, 'flag': <class 'bool'>, 'options': <class 'int'>, 'return': <class 'str'>})"
+RUN manual.type.restored exit=0
+PASS: agreement.sample frozen model, 39 binding probes, rendered stubs and get_type_hints
+RUN manual.default.mutated exit=1
+MODEL DIFFERENCE agreement.sample.declarations.agreement.sample.shape.parameters[0].default.value: generated="7" manual="8"
+RUN manual.default.restored exit=0
+PASS: agreement.sample frozen model, 39 binding probes, rendered stubs and get_type_hints
+RUN manual.async.mutated exit=1
+DECLARATION REJECTION agreement.sample.async: bindAsync is absent from the runtime API
+Compiling /Users/runyaga/dev/monty_analysis-a4/test/fixtures/runtime_consumer/.dart_tool/agreement-40ocum2m/observer.dart to kernel file /Users/runyaga/dev/monty_analysis-a4/test/fixtures/runtime_consumer/.dart_tool/agreement-40ocum2m/observer.dill.
+.dart_tool/agreement-40ocum2m/observer.dart:51:6: Error: The method 'bindAsync' isn't defined for the type 'HostSignature<((((int, int), List<int>), bool), Map<String, int>), String>'.
+ - 'HostSignature' is from 'package:dart_monty/src/protocol/declarations/host_default.dart' ('../../../../dart_monty2/packages/dart_monty/lib/src/protocol/declarations/host_default.dart').
+ - 'List' is from 'dart:core'.
+ - 'Map' is from 'dart:core'.
+Try correcting the name to the name of an existing method, or defining a method named 'bindAsync'.
+    .bindAsync('sample', (_, args) {
+     ^^^^^^^^^
+Bad state: Generating kernel failed!
+RUN manual.async.restored exit=0
+PASS: agreement.sample frozen model, 39 binding probes, rendered stubs and get_type_hints
+PASS: clean, ten field mutations and ten restored runs
+```
+
+`python3 -m unittest discover -s test -p 'test*.py'` exits 0.
+
+```text
+.............................................................................................................
+----------------------------------------------------------------------
+Ran 109 tests in 144.356s
+
+OK
+```
+
+`MONTY_ANALYSIS_REQUIRE_RUNTIME=1 python3 test/fixtures/runtime_consumer/verify.py` exits 0.
+
+```text
+PASS: clean, ten field mutations and ten restored runs
+$ dart --suppress-analytics analyze --fatal-infos /Users/runyaga/dev/monty_analysis-a4/test/fixtures/runtime_consumer/.dart_tool/construction-wmw0ykh7
+Analyzing construction-wmw0ykh7...
+No issues found!
+$ dart --suppress-analytics compile kernel /Users/runyaga/dev/monty_analysis-a4/test/fixtures/runtime_consumer/.dart_tool/construction-wmw0ykh7/main.dart -o /Users/runyaga/dev/monty_analysis-a4/test/fixtures/runtime_consumer/.dart_tool/construction-wmw0ykh7/probe.dill
+Compiling /Users/runyaga/dev/monty_analysis-a4/test/fixtures/runtime_consumer/.dart_tool/construction-wmw0ykh7/main.dart to kernel file /Users/runyaga/dev/monty_analysis-a4/test/fixtures/runtime_consumer/.dart_tool/construction-wmw0ykh7/probe.dill.
+$ dart /Users/runyaga/dev/monty_analysis-a4/test/fixtures/runtime_consumer/.dart_tool/construction-wmw0ykh7/probe.dill
+PASS: 192 accepted and rejected scanner rule inputs agree with the Python port
+PASS: 4851 generated raw, narrowed and bare stubs pass runtime scanning
+PASS: 1617 generated cases construct, bind, call and check declared hints for every function
+PASS: 591 adversarial identifier spellings with defaults and variadics in both forms and registration modes
+PASS: 12 scanner input jobs generate and 30 unsafe inputs fail before emission
+PASS: 880 literal container defaults construct and 580 invalid defaults fail generation
+PASS: generated sync callback rejects Future<int>
+```
+
+`dart --suppress-analytics analyze --fatal-infos` exits 0.
+
+```text
+Analyzing monty_analysis-a4...
+No issues found!
+```
+
+`dart --suppress-analytics test` exits 0.
+
+```text
+00:00 +9 ~1: test/hostgen_cli_test.dart: inline workflow freshness
+00:00 +10 ~1: test/hostgen_cli_test.dart: inline workflow freshness
+00:09 +11 ~1: test/hostgen_cli_test.dart: file workflow freshness
+00:20 +12 ~1: All tests passed!
+```
+
+The generated observer also passes `dart --suppress-analytics analyze --fatal-infos` with the consumer package configuration.
+The optional native checker asset is absent, so one Dart test skips.
+No files are staged or committed.
+
+
+## 2026-12-06 A4 review fixes
+
+Defaults, literals and probe results retain runtime types and recursive values.
+Expected rejections retain exception types and full messages.
+Each model difference carries a structured path.
+Mutation proof requires the exact changed field, including its parameter index.
+Async proof accepts one compiler error or the exact generator rejection.
+Failed runtime probes report runtime failures and skip comparison.
+Variadic probes cover zero, one and three items, plus zero, one and two extra keywords.
+Extra keyword names avoid declared parameters.
+The hand-written truncation mutation requires a result difference and a clean restored control.
+Regression tests cover each finding.
+The generated probe fixture and manifest match the emitter.
+
+`python3 -m unittest discover -s test -p 'test*.py'` exits 0.
+
+```text
+.....................................................................................................................
+----------------------------------------------------------------------
+Ran 117 tests in 85.955s
+
+OK
+```
+
+`MONTY_ANALYSIS_REQUIRE_RUNTIME=1 python3 test/fixtures/runtime_consumer/verify.py` exits 0.
+
+```text
+$ dart /Users/runyaga/dev/monty_analysis-a4/test/fixtures/runtime_consumer/.dart_tool/construction-gf8jgi1v/probe.dill
+PASS: 192 accepted and rejected scanner rule inputs agree with the Python port
+PASS: 4851 generated raw, narrowed and bare stubs pass runtime scanning
+PASS: 1617 generated cases construct, bind, call and check declared hints for every function
+PASS: 591 adversarial identifier spellings with defaults and variadics in both forms and registration modes
+PASS: 12 scanner input jobs generate and 30 unsafe inputs fail before emission
+PASS: 880 literal container defaults construct and 580 invalid defaults fail generation
+PASS: generated sync callback rejects Future<int>
+```
+
+`python3 tool/runtime_agreement.py --prove` exits 0.
+
+```text
+RUN manual.truncate-items.restored exit=0
+PASS: agreement.sample frozen model, 45 binding probes, rendered stubs and get_type_hints
+PASS: clean, ten field mutations, truncation mutation and eleven restored runs
+```
+
+`dart --suppress-analytics analyze --fatal-infos` exits 0.
+
+```text
+Analyzing monty_analysis-a4...
+No issues found!
+```
+
+`dart --suppress-analytics test` exits 0.
+
+```text
+00:00 +9 ~1: test/hostgen_cli_test.dart: inline workflow freshness
+00:00 +10 ~1: test/hostgen_cli_test.dart: inline workflow freshness
+00:07 +11 ~1: test/hostgen_cli_test.dart: file workflow freshness
+00:15 +12 ~1: All tests passed!
+```
+
+The focused regression suite passes all 12 tests after the final literal-type assertion.
+The generated observer passes Dart analysis with fatal infos.
+The optional native checker asset is absent, so one Dart test skips.
+No files are staged or committed.
