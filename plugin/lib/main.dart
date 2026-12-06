@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:analysis_server_plugin/plugin.dart';
 import 'package:analysis_server_plugin/registry.dart';
 import 'package:analyzer/analysis_rule/analysis_rule.dart';
@@ -15,6 +13,7 @@ import 'src/binding_collision.dart';
 import 'src/invalid_declaration.dart';
 import 'src/invalid_stub.dart';
 import 'src/regenerate_fix.dart';
+import 'src/unproven_binding.dart';
 
 final plugin = MontyPlugin();
 
@@ -29,6 +28,7 @@ class MontyPlugin extends Plugin {
     registry.registerWarningRule(MontyInvalidDeclaration());
     registry.registerWarningRule(MontyBindingCollision());
     registry.registerWarningRule(MontyInvalidStub());
+    registry.registerWarningRule(MontyUnprovenBinding());
     registry.registerFixForRule(MontyBindings.stale, RegenerateBindings.new);
   }
 }
@@ -45,13 +45,8 @@ class MontyBindings extends MultiAnalysisRule {
     'Generated bindings are stale: {0}. Run dart run monty_analysis:hostgen.',
     severity: DiagnosticSeverity.WARNING,
   );
-  static const raw = LintCode(
-    'monty_raw_registration',
-    "Declared name '{0}' uses raw ExternalFunction registration.",
-    severity: DiagnosticSeverity.WARNING,
-  );
   @override
-  List<LintCode> get diagnosticCodes => [stale, raw];
+  List<LintCode> get diagnosticCodes => [stale];
   @override
   void registerNodeProcessors(
     RuleVisitorRegistry registry,
@@ -61,7 +56,6 @@ class MontyBindings extends MultiAnalysisRule {
     registry.addCompilationUnit(this, visitor);
     registry.addTopLevelVariableDeclaration(this, visitor);
     registry.addClassDeclaration(this, visitor);
-    registry.addInstanceCreationExpression(this, visitor);
   }
 }
 
@@ -142,38 +136,4 @@ class _Bindings extends SimpleAstVisitor<void> {
       declaration(node);
   @override
   void visitClassDeclaration(ClassDeclaration node) => declaration(node);
-  @override
-  void visitInstanceCreationExpression(InstanceCreationExpression node) {
-    if (context.currentUnit?.file.path.endsWith('.g.dart') ?? false) return;
-    final constructor = node.constructorName.element;
-    if (constructor?.enclosingElement.name != 'ExternalFunction' ||
-        !(constructor?.library.uri.toString().startsWith(
-              'package:dart_monty/',
-            ) ??
-            false))
-      return;
-    if (node.argumentList.arguments.firstOrNull?.argumentExpression
-            .computeConstantValue()
-            ?.value
-            ?.toStringValue()
-        case final value?) {
-      final manifest = read('hostgen.manifest.json');
-      if (manifest == null || inventory.stale().isNotEmpty) return;
-      Object? saved;
-      try {
-        saved = jsonDecode(manifest);
-      } on FormatException {
-        return;
-      }
-      if (saved case {'declaredNames': final List<Object?> names}) {
-        if (names.contains(value)) {
-          rule.reportAtNode(
-            node.argumentList.arguments.first,
-            diagnosticCode: MontyBindings.raw,
-            arguments: [value],
-          );
-        }
-      }
-    }
-  }
 }
