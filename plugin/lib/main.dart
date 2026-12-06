@@ -11,6 +11,7 @@ import 'package:analyzer/error/error.dart';
 
 import 'package:monty_analysis/src/hostgen/freshness.dart';
 
+import 'src/binding_collision.dart';
 import 'src/invalid_declaration.dart';
 import 'src/regenerate_fix.dart';
 
@@ -25,6 +26,7 @@ class MontyPlugin extends Plugin {
     final assets = await installedToolAssets();
     registry.registerWarningRule(MontyBindings(assets));
     registry.registerWarningRule(MontyInvalidDeclaration());
+    registry.registerWarningRule(MontyBindingCollision());
     registry.registerFixForRule(MontyBindings.stale, RegenerateBindings.new);
   }
 }
