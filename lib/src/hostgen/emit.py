@@ -30,6 +30,8 @@ KEYWORDS = set('abstract as assert async augment await base break case catch cla
 
 OBJECT_MEMBERS = {'toString', 'hashCode', 'runtimeType', 'noSuchMethod'}
 CORE_ANNOTATIONS = {'override', 'deprecated', 'pragma'}
+# Match MontyInt's inclusive exact range across Dart backends.
+PORTABLE_INT_LIMIT = 1 << 53
 # Dollar escapes separate Python names from types and generator-owned locals.
 FACTORY_LOCALS = set('supplement session state values functions p k self cls generatedFunctions bindingError invokeHandler invokeAsyncHandler coroutine validateAlias tryBind bindingValueIdentities'.split())
 LOCAL_NAMES = FACTORY_LOCALS | set('args value key item entry raw positionalKeywords keywordCount'.split())
@@ -396,6 +398,13 @@ class Lowering:
             value = ast.literal_eval(node)
         except (ValueError, TypeError, SyntaxError):
             self.error(node, 'default must be a literal or ellipsis')
+        compatible_types = {
+            '()': (type(None),), 'bool': (bool,), 'int': (int, bool),
+            'BigInt': (int, bool), 'double': (int, float, bool),
+            'String': (str,), 'Uint8List': (bytes,),
+        }
+        if value is not Ellipsis and typ != 'MontyValue' and type(value) not in compatible_types.get(typ, ()):
+            self.error(node, f'default does not match {typ}; use a compatible literal or change the parameter annotation')
         def needs_recipe(item):
             return item is Ellipsis or isinstance(item, (list, dict, set)) or (
                 isinstance(item, tuple) and any(needs_recipe(child) for child in item))
@@ -415,7 +424,7 @@ class Lowering:
         elif typ in ('int', 'BigInt') and type(value) in (int, bool):
             value = int(value)
             if typ == 'int':
-                if abs(value) > 9007199254740992:
+                if abs(value) > PORTABLE_INT_LIMIT:
                     self.error(node, 'int default exceeds portable range. Use BigInt')
                 expression = str(value)
             else:
@@ -445,7 +454,7 @@ class Lowering:
         if type(value) is bool:
             return f'const MontyBool({str(value).lower()})'
         if type(value) is int:
-            if -(1 << 63) <= value < (1 << 63):
+            if abs(value) <= PORTABLE_INT_LIMIT:
                 return f'const MontyInt({value})'
             return f'MontyBigInt(BigInt.parse({quote(str(value))}))'
         if type(value) is float:

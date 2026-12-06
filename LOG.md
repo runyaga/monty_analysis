@@ -640,3 +640,31 @@ H5 registration, interpreter dispatch, checkout evaluation and restore remain ou
 Later A1 groups cover container annotations, Literal, nominal codecs, unions, optionals and broader class surfaces.
 Jobs with those surfaces retain the experimental path, including their defaults and variadics.
 No commit or edit to dart_monty2 occurs in this task.
+
+
+## 2026-12-05 A1 group 2 default fixes
+
+Tagged integer defaults use MontyInt through ±2^53, inclusive, and MontyBigInt beyond that range.
+The boundary matches MontyInt._exactIntLimit and MontyBigInt in the sibling runtime's monty_value_scalars.dart.
+Scalar defaults check literal compatibility before creating recipe supplements.
+Incompatible literals fail with a source location and advice to change the literal or parameter annotation.
+Ellipsis recipes and mutable Any recipes remain valid.
+Regression tests cover both signs below, at, and above the integer boundary.
+Regression tests reject mutable and nested recipe defaults for incompatible scalar annotations before supplement creation.
+Existing goldens remain byte-identical.
+
+Commands and output tails:
+
+- `python3 -m unittest discover -s test -p 'test*.py'`: exit 0.
+  Tail: `Ran 50 tests in 16.597s`, `OK`.
+- `python3 test/fixtures/runtime_consumer/verify.py`: exit 0.
+  Tail: `PASS: analyzer rejects generated sync callback returning Future<BigInt> (class)`.
+  Error diagnostics are expected negative controls.
+- `dart --suppress-analytics analyze --fatal-infos`: exit 0.
+  Tail: `Analyzing monty_analysis-a1g2...`, `No issues found!`.
+- `dart --suppress-analytics test`: exit 0.
+  Tail: `00:15 +12 ~1: All tests passed!`.
+  The native checker test skips because its generated native binary is absent.
+- `git diff --check`: exit 0, no output.
+
+No staging, commit, or edit to dart_monty2 occurs in this task.

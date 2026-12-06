@@ -465,6 +465,28 @@ class DefaultsDeclarationTest(unittest.TestCase):
                 self.assertIn(f'HostDefault<MontyValue>.value({expression})',
                               generate(f'from typing import Any\ndef f(x: Any = {default}) -> None: ...'))
 
+    def test_tagged_integer_defaults_use_portable_boundary(self):
+        for sign in (-1, 1):
+            for magnitude in ((1 << 53) - 1, 1 << 53, (1 << 53) + 1):
+                value = sign * magnitude
+                with self.subTest(value=value):
+                    expression = (f'const MontyInt({value})' if magnitude <= 1 << 53
+                                  else f"MontyBigInt(BigInt.parse('{value}'))")
+                    output = generate(f'from typing import Any\ndef f(x: Any = {value}) -> None: ...')
+                    self.assertIn(f'HostDefault<MontyValue>.value({expression})', output)
+
+    def test_incompatible_recipe_defaults_fail_before_supplements(self):
+        for annotation in ('int', 'str', 'bool', 'float', 'bytes', 'None'):
+            for default in ('[]', '{}', '{1}', '([],)', '(...,)'):
+                with self.subTest(annotation=annotation, default=default):
+                    lowering = emit.Lowering(dict(name='sample', library='sample.dart',
+                        source_path='sample.pyi', inline=True, form='functions', integers='int',
+                        source=f'def f(x: {annotation} = {default}) -> None: ...'))
+                    with self.assertRaisesRegex(ValueError,
+                            r'sample.pyi:1:.*default does not match .*compatible literal.*annotation'):
+                        lowering.emit()
+                    self.assertNotIn('fXDefault', lowering.members)
+
     def test_variadic_names_participate_in_collision_checks(self):
         with self.assertRaisesRegex(ValueError, 'Dart name collision'):
             generate('def f(first_name: int, *firstName: int) -> int: ...')
