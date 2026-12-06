@@ -218,7 +218,7 @@ class StubScanner:
                     self.refuse(items[0][1], 'square bracket from import')
                 items = self.unwrap(items)
             elif any(text in {'(', ')'} for text, _ in items):
-                self.refuse(offset, 'parenthesized import')
+                self.refuse(items[0][1], 'parenthesized import')
             for item in self.split(items, ','):
                 if not item:
                     continue

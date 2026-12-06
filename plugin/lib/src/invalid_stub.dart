@@ -10,9 +10,10 @@ import 'package:analyzer/error/error.dart';
 import 'binding_collision.dart' show cascade;
 import 'declaration_facts.dart';
 import 'stub_lexer.dart';
+import 'stub_grammar.dart';
 
 class MontyInvalidStub extends AnalysisRule {
-  MontyInvalidStub() : super(name: 'monty_invalid_stub', description: 'Check manual stub lexical refusals.');
+  MontyInvalidStub() : super(name: 'monty_invalid_stub', description: 'Check manual stub scanner refusals.');
   static const code = LintCode(
     'monty_invalid_stub',
     'Manual stub scanner refuses {0}.',
@@ -22,17 +23,26 @@ class MontyInvalidStub extends AnalysisRule {
   LintCode get diagnosticCode => code;
   @override
   void registerNodeProcessors(RuleVisitorRegistry registry, RuleContext context) {
-    registry.addCompilationUnit(this, _Stubs(this, context));
+    final reported = <int>{};
+    registry.addCompilationUnit(
+      this,
+      StubCheckoutVisitor(context, (text, bindings, module) {
+        final refusal = StubGrammar(text.text, module).check();
+        if (refusal == null) return;
+        final span = text.span(refusal.offset);
+        if (reported.add(span.offset)) reportAtOffset(span.offset, span.length, arguments: [refusal.reason]);
+      }),
+    );
   }
 }
 
-class _Stubs extends RecursiveAstVisitor<void> {
-  _Stubs(this.rule, this.context);
-  final MontyInvalidStub rule;
+class StubCheckoutVisitor extends RecursiveAstVisitor<void> {
+  StubCheckoutVisitor(this.context, this.onStub);
+  final void Function(StubText, InstanceCreationExpression, String) onStub;
+  late InstanceCreationExpression bindings;
   final RuleContext context;
   late DeclarationFacts facts;
   final constants = <Element, Expression>{};
-  final reported = <int>{};
   @override
   void visitCompilationUnit(CompilationUnit node) {
     if (context.currentUnit?.file.path.endsWith('.g.dart') ?? true) return;
@@ -81,22 +91,16 @@ class _Stubs extends RecursiveAstVisitor<void> {
       final node = creation(item, 'ExternalModule', 'declared');
       if (node != null && facts.positional(node.argumentList).isNotEmpty) return true;
     }
-    for (final field in ['classes', 'receivers']) {
-      for (final item in items(facts.named(bindings.argumentList, field))) {
-        var view = facts.resolve(item);
-        if (field == 'receivers') {
-          final receiver = creation(view, 'ClassInstance');
-          view = receiver == null ? null : facts.resolve(facts.named(receiver.argumentList, 'classType'));
-        }
-        final wrapper = creation(view, 'ClassType');
-        final args = wrapper == null ? <Expression>[] : facts.positional(wrapper.argumentList);
-        if (args.isNotEmpty && creation(args.first, 'HostClass', 'declared') != null) return true;
-      }
+    for (final item in items(facts.named(bindings.argumentList, 'classes'))) {
+      final wrapper = creation(item, 'ClassType');
+      final args = wrapper == null ? <Expression>[] : facts.positional(wrapper.argumentList);
+      if (args.isNotEmpty && creation(args.first, 'HostClass', 'declared') != null) return true;
     }
+    if (entries(facts.named(bindings.argumentList, 'moduleFactories')).isNotEmpty) return true;
     return false;
   }
 
-  void check(Expression? expression) {
+  void check(Expression? expression, [String module = '']) {
     var node = facts.resolve(expression);
     for (var depth = 0; node is SimpleIdentifier && depth < 32; depth++) {
       final element = node.element;
@@ -106,10 +110,7 @@ class _Stubs extends RecursiveAstVisitor<void> {
     }
     final text = StubText.decode(node);
     if (text == null) return;
-    final refusal = StubLexer(text.text).check();
-    if (refusal == null) return;
-    final span = text.span(refusal.offset);
-    if (reported.add(span.offset)) rule.reportAtOffset(span.offset, span.length, arguments: [refusal.reason]);
+    onStub(text, bindings, module);
   }
 
   Iterable<MapLiteralEntry> entries(Expression? expression) sync* {
@@ -127,35 +128,51 @@ class _Stubs extends RecursiveAstVisitor<void> {
 
   void modules(Expression? expression) {
     for (final entry in entries(expression)) {
+      final path = StubText.decode(facts.resolve(entry.key))?.text;
+      if (path == null) continue;
       final registration = creation(entry.value, 'ModuleRegistration', 'module');
       final args = registration == null ? <Expression>[] : facts.positional(registration.argumentList);
       final module = args.isEmpty ? null : creation(args.first, 'ExternalModule');
       if (module == null) continue;
-      check(facts.named(module.argumentList, 'stubs'));
+      check(facts.named(module.argumentList, 'stubs'), path);
       final attrs = facts.positional(module.argumentList);
-      if (attrs.isNotEmpty) nestedModules(attrs.first, 1);
+      if (attrs.isNotEmpty) nestedModules(attrs.first, path, 1);
     }
   }
 
-  void nestedModules(Expression? expression, int depth) {
+  void nestedModules(Expression? expression, String parent, int depth) {
     if (depth > 32) return;
     for (final entry in entries(expression)) {
+      final key = StubText.decode(facts.resolve(entry.key))?.text;
+      if (key == null) continue;
+      final path = '$parent.$key';
       final module = creation(entry.value, 'ExternalModule');
       if (module == null) continue;
-      check(facts.named(module.argumentList, 'stubs'));
+      check(facts.named(module.argumentList, 'stubs'), path);
       final args = facts.positional(module.argumentList);
-      if (args.isNotEmpty) nestedModules(args.first, depth + 1);
+      if (args.isNotEmpty) nestedModules(args.first, path, depth + 1);
     }
   }
 
   @override
   void visitMethodInvocation(MethodInvocation node) {
-    if (!cascade(node) && runtimeApi(node.methodName.element, 'Monty')) {
+    if (!cascade(node) &&
+        (runtimeApi(node.methodName.element, 'Monty') || runtimeApi(node.methodName.element, 'MontyInternal'))) {
       facts.bounded(() {
-        final args = node.argumentList;
+        var args = node.argumentList;
         final method = node.methodName.name;
-        if (method != 'checkout' && method != 'withSession') return;
-        if (!occupied(facts.named(args, 'hostBindings'))) return;
+        if (method == 'checkoutWith' || method == 'withSessionWith') {
+          final values = facts.positional(args);
+          final index = method == 'checkoutWith' ? 0 : 1;
+          final config = values.length > index ? creation(values[index], 'SessionConfig') : null;
+          if (config == null) return;
+          args = config.argumentList;
+        } else if (method != 'checkout' && method != 'withSession') {
+          return;
+        }
+        final bound = creation(facts.named(args, 'hostBindings'), 'HostBindings');
+        if (bound == null || !occupied(bound)) return;
+        bindings = bound;
         check(facts.named(args, 'typeCheckStubs'));
         modules(facts.named(args, 'externalModules'));
       });
