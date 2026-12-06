@@ -182,7 +182,7 @@ async def fetch(value: Value) -> bytes:
                 'class A:\n    x: int\n    x: int',
                 'class FArgs: ...\ndef f() -> list[int]: ...',
                 'from typing import overload\n@overload\ndef f(x: str) -> list[int]: ...\n@overload\ndef f(x: bool) -> list[int]: ...\ndef f1() -> list[int]: ...',
-                'def state() -> int | str: ...'):
+                'class C: ...\ndef state() -> int | str: ...'):
             with self.subTest(source=source), self.assertRaisesRegex(ValueError, 'collision.*[Cc]hoose'):
                 generate(source)
 
@@ -249,8 +249,7 @@ async def fetch(value: Value) -> bytes:
         self.assertIn('Map<String, _$SampleDeclaration> _$sampleFunctions() {', output)
 
     def test_later_surfaces_keep_the_existing_path(self):
-        for source in ('def value(x: int | str) -> int: ...',
-                       'def value() -> list[int | str]: ...'):
+        for source in ('class C: ...', 'from typing import overload\n@overload\ndef value() -> int: ...'):
             with self.subTest(source=source):
                 self.assertIn('BindingSession', generate(source))
 
@@ -281,9 +280,10 @@ async def fetch(value: Value) -> bytes:
                     source=f'def f({parameters}) -> None: ...',
                     inline=True, form='functions', integers='int'))
                 lowering.context = 'unchanged'
-                self.assertIsNone(lowering.scalar_functions())
+                self.assertIsNotNone(lowering.scalar_functions())
                 self.assertEqual(lowering.context, 'unchanged')
-                self.assertIn('BindingSession', lowering.emit())
+                with self.assertRaisesRegex(ValueError, 'object has no runtime descriptor'):
+                    lowering.emit()
         lowering = emit.Lowering(dict(
             name='sample', library='sample.dart', source_path='sample.pyi',
             source='def f(x: object, y: object) -> object: ...',
@@ -364,7 +364,7 @@ async def fetch(value: Value) -> bytes:
     def test_mixed_library_jobs_fail_without_outputs(self):
         jobs = [dict(name=name, library='sample.dart', source_path='sample.pyi', source=source,
                      inline=True, form='functions') for name, source in
-                [('scalar', 'def f() -> int: ...'), ('union', 'def g() -> int | str: ...')]]
+                [('scalar', 'def f() -> int: ...'), ('classes', 'class C: ...')]]
         import json
         with tempfile.TemporaryDirectory() as temporary:
             result = subprocess.run([sys.executable, str(Path(emit.__file__).resolve())],
@@ -518,7 +518,7 @@ class DefaultsDeclarationTest(unittest.TestCase):
         self.assertIn('defaultValue: supplement.cafeDefaultValueDefault', output)
 
     def test_deferred_variadic_locals_escape_generator_names(self):
-        output = generate('def f(*p: int, **entry: int) -> int | str: ...')
+        output = generate('class C: ...\ndef f(*p: int, **entry: int) -> int | str: ...')
         self.assertIn('final $p = decodeArgument', output)
         self.assertIn('final $entry = decodeArgument', output)
         self.assertIn('final List<int> p;', output)
@@ -586,6 +586,137 @@ class RecursiveDeclarationTest(unittest.TestCase):
             with self.subTest(annotation=annotation), self.assertRaisesRegex(
                     ValueError, r'sample.pyi:1:.*bare tuple.*tuple\[\(\)\].*tuple\[int, str\]'):
                 generate(f'def f() -> {annotation}: ...')
+
+    def test_union_runtime_descriptors(self):
+        for annotation in ('int | str', 'Union[int, str]', 'typing.Union[int, str]',
+                           'U[int, str]', 'Union[int, Union[str, bytes]]',
+                           'list[int] | set[str]', 'list[int] | list[str]',
+                           'Literal[1, 2] | Literal["a", "b"]',
+                           'int | bool', 'int | float', 'int | int', 'Any | int'):
+            with self.subTest(annotation=annotation):
+                output = generate('from typing import Union as U\n' +
+                                  f'def f(value: {annotation}) -> {annotation}: ...')
+                self.assertIn('final HostUnion value;', output)
+                self.assertIn('HostTypes.union([', output)
+                self.assertNotIn('BindingCodec', output)
+                self.assertNotIn('sealed class', output)
+
+    def test_union_none_is_nullable(self):
+        for annotation in ('int | str | None', 'None | int | str',
+                           'Optional[int | str]', 'Union[int, str, None]',
+                           'Union[Optional[int], str]', 'Optional[Optional[int | str]]'):
+            with self.subTest(annotation=annotation):
+                output = generate(f'def f(value: {annotation} = None) -> {annotation}: ...')
+                self.assertIn('final HostUnion? value;', output)
+                self.assertIn('HostTypes.nullable(HostTypes.union([HostTypes.intValue, HostTypes.string]))', output)
+                self.assertIn('HostDefault<HostUnion?>.value(null)', output)
+                self.assertNotIn('HostTypes.none', output)
+
+    def test_union_defaults_validate_each_arm(self):
+        cases = [('int | str', '"a"', "HostUnion(1, 'a')"),
+                 ('Literal[1] | Literal[2]', '2', 'HostUnion(1, 2)'),
+                 ('int | bool', 'True', 'HostUnion(0, 1)'),
+                 ('Optional[int | str]', '"a"', "HostUnion(1, 'a')"),
+                 ('int | Any', '(1,)', 'supplement.fValueDefault')]
+        for annotation, default, expected in cases:
+            with self.subTest(annotation=annotation):
+                self.assertIn(expected, generate(f'def f(value: {annotation} = {default}) -> None: ...'))
+        for annotation, default in [('int | str', '[]'),
+                ('Literal[1] | Literal[2]', '3'), ('int | str', 'None'),
+                ('list[int] | set[str]', '["bad"]'),
+                ('int | str', '9007199254740993'),
+                ('list[int | str]', '[1, []]')]:
+            with self.subTest(annotation=annotation), self.assertRaisesRegex(ValueError, 'union default matches no arm'):
+                generate(f'def f(value: {annotation} = {default}) -> None: ...')
+        output = generate('def f(value: list[int] | set[str] = []) -> None: ...')
+        self.assertIn('final HostDefault<HostUnion> fValueDefault;', output)
+
+    def test_optional_requires_one_type(self):
+        with self.assertRaisesRegex(ValueError, 'Optional requires one type'):
+            generate('def f() -> Optional[int, str]: ...')
+
+    def test_empty_union_fails_at_generation(self):
+        for annotation in ('Union[()]', 'Union[int, Union[()]]', 'Optional[Union[()]]'):
+            with self.subTest(annotation=annotation), self.assertRaisesRegex(ValueError, 'union must be nonempty.*at least one arm'):
+                generate(f'def f() -> {annotation}: ...')
+
+    def test_nominal_codec_supplements(self):
+        for inline in (True, False):
+            for form in ('functions', 'class'):
+                job = dict(name='sample', library='sample.dart', source_path='sample.pyi',
+                    source='class Token: ...\ndef f(value: list[Token | str]) -> Token: ...',
+                    inline=inline, form=form, codecs={'Token': {'type': 'Token', 'member': 'switch'}})
+                output = emit.Lowering(job).emit()
+                self.assertIn('final HostCodec<Token, MontyValue> $switch;', output)
+                self.assertIn("HostTypes.nominal<Token, MontyValue>('sample.Token', payload: HostTypes.any, codec: supplement.$switch, codecId: 'sample.Token', codecVersion: 1)", output)
+                self.assertIn('required _$SampleSupplement supplement,', output)
+                self.assertIn('final List<HostUnion> value;', output)
+                self.assertIn('HostSignature<List<HostUnion>, Token>', output)
+                self.assertNotIn('BindingCodec', output)
+                self.assertNotIn('ExternalFunction(', output)
+
+    def test_nominal_defaults_require_recipes(self):
+        for default in ('None', '1', '"payload"', '[]'):
+            with self.subTest(default=default), self.assertRaisesRegex(ValueError, 'nominal default requires a typed recipe'):
+                emit.Lowering(dict(name='sample', library='sample.dart', source_path='sample.pyi',
+                    source=f'def f(value: Token = {default}) -> None: ...', inline=True,
+                    form='functions', codecs={'Token': {'type': 'Token', 'member': 'codec'}})).emit()
+        output = emit.Lowering(dict(name='sample', library='sample.dart', source_path='sample.pyi',
+            source='def f(value: Token = ...) -> None: ...', inline=True,
+            form='functions', codecs={'Token': {'type': 'Token', 'member': 'codec'}})).emit()
+        self.assertIn('final HostDefault<Token> fValueDefault;', output)
+        self.assertIn('final HostCodec<Token, MontyValue> codec;', output)
+
+    def test_nominal_recursive_defaults_and_names(self):
+        for annotation, default, expected in (
+                ('Token | str', '"ok"', "HostUnion(1, 'ok')"),
+                ('Optional[Token]', 'None', 'HostDefault<Token?>.value(null)'),
+                ('list[Token]', '[]', 'HostDefault<List<Token>>'),
+                ('Optional[Token | str]', 'None', 'HostDefault<HostUnion?>.value(null)')):
+            with self.subTest(annotation=annotation):
+                job = dict(name='sample', library='sample.dart', source_path='sample.pyi',
+                    source=f'def f(value: {annotation} = {default}) -> Token: ...',
+                    inline=True, form='functions',
+                    codecs={'Token': {'type': 'Token', 'member': 'codec'}})
+                self.assertIn(expected, emit.Lowering(job).emit())
+        for annotation in ('list[Token]', 'dict[str, Token]'):
+            default = '[1]' if annotation.startswith('list') else '{"a": 1}'
+            job = dict(name='sample', library='sample.dart', source_path='sample.pyi',
+                source=f'def f(value: {annotation} = {default}) -> None: ...',
+                inline=True, form='functions', codecs={'Token': {'type': 'Token', 'member': 'codec'}})
+            with self.subTest(annotation=annotation), self.assertRaisesRegex(ValueError, 'nominal default requires a typed recipe'):
+                emit.Lowering(job).emit()
+        for member, message in (('bad-name', 'invalid Dart policy name'),
+                                ('fValueDefault', 'supplement member collision')):
+            job = dict(name='sample', library='sample.dart', source_path='sample.pyi',
+                source='def f(value: Token = ...) -> None: ...', inline=True,
+                form='functions', codecs={'Token': {'type': 'Token', 'member': member}})
+            with self.subTest(member=member), self.assertRaisesRegex(ValueError, message):
+                emit.Lowering(job).emit()
+
+    def test_imported_nominal_identity_and_dependency(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            dependency = Path(temporary) / 'models.pyi'
+            dependency.write_text('class Token: ...')
+            job = dict(name='sample', library='sample.dart', source_path='sample.pyi',
+                source='from models import Token as T\ndef f() -> T: ...', inline=True,
+                form='functions', codecs={'T': {'type': 'Token', 'member': 'codec'}},
+                dependencies={'models': str(dependency)})
+            self.assertIn("HostTypes.nominal<Token, MontyValue>('models.Token'", emit.Lowering(job).emit())
+            job['dependencies'] = {}
+            with self.assertRaisesRegex(ValueError, 'unresolved dependency models.Token'):
+                emit.Lowering(job).emit()
+
+    def test_union_nominal_goldens(self):
+        fixture = Path(__file__).parent / 'fixtures/runtime_consumer'
+        for inline, name, form in ((True, 'unions', 'functions'), (False, 'unions_module', 'class')):
+            with self.subTest(inline=inline):
+                output = emit.Lowering(dict(name=name, library='bin/probe.dart',
+                    source=(fixture / 'unions.pyi').read_text(), source_path='unions.pyi',
+                    inline=inline, form=form, integers='int',
+                    codecs={'Token': {'type': 'Token', 'member': 'tokenCodec'}})).emit()
+                self.assertEqual("// GENERATED by hostgen. Do not edit.\npart of 'probe.dart';\n" + output + '\n',
+                                 (fixture / f'bin/{name}.g.dart').read_text())
 
     def test_type_goldens(self):
         fixture = Path(__file__).parent / 'fixtures/runtime_consumer'
@@ -737,7 +868,7 @@ class RecursiveDeclarationTest(unittest.TestCase):
             selected = lowering.scalar_functions()
             self.assertEqual(lowering.context, 'unchanged')
             self.assertEqual(snapshot, (lowering.members, lowering.identifier_scopes))
-            self.assertEqual(selected is None, annotation == 'list[int | str]')
+            self.assertIsNotNone(selected)
 
 if __name__ == '__main__':
     unittest.main()

@@ -730,3 +730,51 @@ Acceptance command output tails, all exit 0:
 One native checker test skips because its generated native asset is absent.
 A concurrent standalone consumer run collided with the Python suite's temporary files. The standalone rerun passes alone.
 No staging, commit or dart_monty2 edit occurs in this task.
+
+## 2026-12-05 A1 group 4 unions and nominal codecs
+
+General unions emit HostTypes.union descriptors and HostUnion callback types.
+Python union syntax flattens nested arms in declaration order.
+None arms produce one nullable wrapper and map to null.
+Union defaults select the first arm whose recursive default validation succeeds.
+Container defaults retain typed recipes. A default that matches no union arm fails generation.
+Empty unions and malformed Optional annotations fail with repair hints.
+
+Codec policies retain their type and member keys.
+Codec supplements expose HostCodec<T, MontyValue> with HostTypes.any payload descriptors.
+Local nominal identities use the job module and Python type name.
+Imported identities use the dependency module and declared type name.
+The qualified identity supplies codecId. Codec version is 1.
+Nominal defaults require typed recipes. Nullable nominal parameters accept None defaults.
+Explicit generic arguments preserve descriptor representations inside union arms and tuple elements.
+Registration stays behind emit_scalar_registration. Identifier checks cover codec members and supplement collisions.
+
+Decision source: dart_monty2/docs/adr/NNNN-host-callable-declarations.md@6a3dd7db7775a54bce009b930b7fede68965f8ff.
+Runtime source: dart_monty2/packages/dart_monty/lib/src/protocol/declarations/host_type_kind.dart@308a89d716e08833a3254222aa421437e7be4880.
+Runtime union construction rejects empty alternatives. Duplicate, overlapping and nested alternatives remain valid.
+The fixture checks int/bool overlap, duplicate arms, nested unions, Literal arms and container unions against that runtime.
+All required public names exist.
+
+The experimental path remains necessary for classes without codec policies, overloads, decorated functions and capability restrictions.
+Unsupported annotations such as Mapping and other top-level statements also retain that route.
+Annotated type aliases and codec-only class declarations permit runtime routing.
+Experimental removal requires a separate lowering slice for those remaining shapes.
+
+Hand-written diff: 546 added lines and 36 removed lines, excluding generated goldens and this entry.
+The 582 changed lines include the hand-written Dart consumer probe.
+Goldens cover free functions and class-form module callbacks.
+The consumer constructs descriptors, checks defaults and metadata, and calls typed callbacks.
+Sync Future probes fail for both union and nominal returns in function and class forms.
+H5 registration, runtime conversion, checkout dispatch and restore require later integration proof.
+
+Acceptance output tails, all exit 0:
+
+- `python3 -m unittest discover -s test -p 'test*.py'`: `Ran 79 tests in 34.301s`, `OK`.
+- `python3 test/fixtures/runtime_consumer/verify.py`: `PASS: analyzer rejects generated sync callback returning Future<HostOptional<int>> (class)`.
+- `dart --suppress-analytics analyze --fatal-infos`: `Analyzing monty_analysis-a1g4...`, `No issues found!`.
+- `dart --suppress-analytics test`: `00:16 +12 ~1: All tests passed!`.
+- `git diff --check`: exit 0, no output.
+
+One native checker test skips because its generated native asset is absent.
+Root and plugin dependency resolution supply the packages required by Dart analysis.
+No staging, commit or dart_monty2 edit occurs in this task.

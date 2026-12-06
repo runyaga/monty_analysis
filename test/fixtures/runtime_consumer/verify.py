@@ -66,6 +66,8 @@ try:
         for annotation, dart_type, value in [('int', 'int', '1'),
                 ('None', '()', '()'), ('Any', 'MontyValue', 'const MontyNone()'),
                 ('int', 'BigInt', "BigInt.one"),
+                ('int | str', 'HostUnion', 'const HostUnion(0, 1)'),
+                ('Token', 'Token', 'const Token()'),
                 ('Optional[list[int]]', 'List<int>?', 'null'),
                 ('list[int]', 'List<int>', '<int>[]'),
                 ('set[str]', 'Set<String>', '<String>{}'),
@@ -76,15 +78,17 @@ try:
             job = dict(name='negative', library='reject_future.dart',
                        source=f'from typing import Any, Optional, Literal\ndef value() -> {annotation}: ...',
                        source_path='negative.pyi', inline=True, form=form,
-                       integers='BigInt' if dart_type == 'BigInt' else 'int')
+                       integers='BigInt' if dart_type == 'BigInt' else 'int',
+                       codecs={'Token': {'type': 'Token', 'member': 'codec'}} if annotation == 'Token' else {})
             generated = emitter.Lowering(job).emit()
             if form == 'functions':
-                invocation = f'Future<{dart_type}> callback(_$NegativeValueArgs args) async {{ {"return " + value + ";" if value else ""} }}\nvoid main() {{ _$negativeFunctions($value: callback); }}'
+                invocation = f'Future<{dart_type}> callback(_$NegativeValueArgs args) async {{ {"return " + value + ";" if value else ""} }}\nvoid main() {{ _$negativeFunctions({"supplement: throw UnimplementedError(), " if annotation == "Token" else ""}$value: callback); }}'
                 code = 'ARGUMENT_TYPE_NOT_ASSIGNABLE'
             else:
                 invocation = f'final class Bad implements _$NegativeHost {{ @override Future<{dart_type}> value(_$NegativeValueArgs args) async {{ {"return " + value + ";" if value else ""} }} }}\nvoid main() {{}}'
                 code = 'INVALID_OVERRIDE'
-            negative.write_text("import 'package:dart_monty/dart_monty.dart';\n" + generated + '\n' + invocation)
+            token = 'final class Token { const Token(); }\n' if annotation == 'Token' else ''
+            negative.write_text("import 'package:dart_monty/dart_monty.dart';\n" + token + generated + '\n' + invocation)
             result = subprocess.run(['dart', '--suppress-analytics', 'analyze', '--format', 'machine', str(negative)], cwd=ROOT,
                                     text=True, capture_output=True)
             output = result.stdout + result.stderr

@@ -329,35 +329,53 @@ class Lowering:
         if isinstance(value, str): return f'const MontyString({quote(value)})'
         self.error(node, 'unsupported default recipe')
 
-    def descriptor(self, annotation):
+    def descriptor(self, annotation, *, exact=False):
         """Build recursive descriptors with canonical runtime representations."""
         if annotation is None:
             return None
         annotation = self.resolve(annotation)
         shape, children = self.type_parts(annotation)
+        if shape == 'union':
+            if not children:
+                self.error(annotation, 'union must be nonempty. Declare at least one arm')
+            # Explicit arm types prevent covariant inference from widening descriptors to Object?.
+            elements = ', '.join(self.descriptor(child, exact=True)[1] for child in children)
+            return 'HostUnion', f'HostTypes.union([{elements}])'
+        text = ast.unparse(annotation)
+        if text in self.codecs:
+            policy = self.codecs[text]
+            typ = policy['type']
+            codec = self.member(policy['member'], f'HostCodec<{typ}, MontyValue>', ('codec', text))
+            name = self.nominal_name(annotation)
+            return typ, (f'HostTypes.nominal<{typ}, MontyValue>({quote(name)}, payload: HostTypes.any, '
+                         f'codec: {codec}, codecId: {quote(name)}, codecVersion: 1)')
         if shape == 'nullable':
             while self.type_parts(children[0])[0] == 'nullable':
                 children = self.type_parts(children[0])[1]
             typ, child = self.descriptor(children[0])
-            return typ if typ.endswith('?') else typ + '?', f'HostTypes.nullable({child})'
+            generic = f'<{typ}>' if exact else ''
+            return typ if typ.endswith('?') else typ + '?', f'HostTypes.nullable{generic}({child})'
         if shape in ('list', 'set', 'HostOptional'):
             typ, child = self.descriptor(children[0])
             dart = {'list': 'List', 'set': 'Set', 'HostOptional': 'HostOptional'}[shape]
             operation = 'omittable' if shape == 'HostOptional' else shape
-            return f'{dart}<{typ}>', f'HostTypes.{operation}({child})'
+            generic = f'<{typ}>' if exact else ''
+            return f'{dart}<{typ}>', f'HostTypes.{operation}{generic}({child})'
         if shape == 'dict':
             key, key_descriptor = self.descriptor(children[0])
             value, value_descriptor = self.descriptor(children[1])
-            return f'Map<{key}, {value}>', f'HostTypes.map({key_descriptor}, {value_descriptor})'
+            generic = f'<{key}, {value}>' if exact else ''
+            return f'Map<{key}, {value}>', f'HostTypes.map{generic}({key_descriptor}, {value_descriptor})'
         if shape == 'tuple':
-            elements = ', '.join(self.descriptor(child)[1] for child in children)
+            elements = ', '.join(self.descriptor(child, exact=True)[1] for child in children)
             return 'List<Object?>', f'HostTypes.tuple([{elements}])'
         if shape == 'Literal':
             values = [ast.literal_eval(child) for child in children]
             base = {str: 'str', int: 'int', bool: 'bool', float: 'float', bytes: 'bytes', type(None): 'None'}[type(values[0])]
             typ, child = self.descriptor(ast.copy_location(ast.Name(id=base), annotation))
             expressions = [self.scalar_default(node, typ).split('.value(', 1)[1][:-1] for node in children]
-            return typ, f'HostTypes.literal({child}, [' + ', '.join(expressions) + '])'
+            generic = f'<{typ}>' if exact else ''
+            return typ, f'HostTypes.literal{generic}({child}, [' + ', '.join(expressions) + '])'
         text = ast.unparse(annotation)
         if text == 'object':
             self.error(annotation, 'object has no runtime descriptor; use typing.Any for tagged MontyValue')
@@ -373,11 +391,38 @@ class Lowering:
             'Any': ('MontyValue', 'HostTypes.any'),
         }.get(text)
 
+    def nominal_name(self, annotation):
+        """Keep imported identities qualified and local identities under their module."""
+        text = ast.unparse(annotation)
+        if isinstance(annotation, ast.Name) and annotation.id in self.imports:
+            module, name = self.imports[annotation.id]
+            path = self.job.get('dependencies', {}).get(module)
+            if path is None or not any(getattr(node, 'name', None) == name
+                                       for node in ast.parse(pathlib.Path(path).read_text()).body):
+                self.error(annotation, f'unresolved dependency {module}.{name}')
+            text = module + '.' + name
+        elif '.' not in text:
+            text = self.job['name'] + '.' + text
+        if not all(part.isidentifier() and not keyword.iskeyword(part) for part in text.split('.')):
+            self.error(annotation, 'nominal name must contain Python identifiers. Use a qualified class name')
+        return text
+
     def validate_type_constraints(self, annotation):
         """Reject ADR-incompatible shapes even when another type defers routing."""
         if annotation is None:
             return
         annotation = self.resolve(annotation)
+        if isinstance(annotation, ast.Subscript):
+            name = ast.unparse(self.resolve(annotation.value)).removeprefix('typing.')
+            if name in ('Union', 'Optional'):
+                arms = list(annotation.slice.elts) if isinstance(annotation.slice, ast.Tuple) else [annotation.slice]
+                if name == 'Optional' and len(arms) != 1:
+                    self.error(annotation, 'Optional requires one type. Use Optional[Union[T1, T2]]')
+                if name == 'Union' and not arms:
+                    self.error(annotation, 'union must be nonempty. Declare at least one arm')
+                for arm in arms:
+                    self.validate_type_constraints(arm)
+                return
         shape, children = self.type_parts(annotation)
         if shape == 'tuple':
             if not isinstance(annotation, ast.Subscript):
@@ -408,6 +453,10 @@ class Lowering:
                 continue
             if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
                 continue
+            if isinstance(node, ast.ClassDef) and node.name in self.codecs:
+                continue
+            if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id in self.aliases:
+                continue
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 return None
             if node.name.startswith('_'):
@@ -429,28 +478,39 @@ class Lowering:
     def type_parts(self, annotation):
         """Read recursive annotation structure without allocating declaration state."""
         annotation = self.resolve(annotation)
-        if isinstance(annotation, ast.BinOp) and isinstance(annotation.op, ast.BitOr):
-            arms = []
-            def collect(node):
-                node = self.resolve(node)
-                if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
-                    collect(node.left)
-                    collect(node.right)
-                else:
-                    arms.append(node)
-            collect(annotation)
+        def union_arms(node):
+            node = self.resolve(node)
+            if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+                return union_arms(node.left) + union_arms(node.right)
+            if isinstance(node, ast.Subscript):
+                name = ast.unparse(self.resolve(node.value)).removeprefix('typing.')
+                items = list(node.slice.elts) if isinstance(node.slice, ast.Tuple) else [node.slice]
+                if name == 'Union':
+                    return [arm for item in items for arm in union_arms(item)]
+                if name == 'Optional' and len(items) == 1:
+                    return union_arms(items[0]) + [ast.Constant(value=None)]
+            return [node]
+        is_union = isinstance(annotation, ast.BinOp) and isinstance(annotation.op, ast.BitOr)
+        if isinstance(annotation, ast.Subscript):
+            name = ast.unparse(self.resolve(annotation.value)).removeprefix('typing.')
+            if name == 'Optional' and isinstance(annotation.slice, ast.Tuple):
+                return name, list(annotation.slice.elts)
+            is_union |= name in ('Union', 'Optional')
+        if is_union:
+            arms = union_arms(annotation)
             nonnull = [arm for arm in arms if ast.unparse(arm) != 'None']
-            return ('nullable', nonnull) if len(nonnull) == 1 and len(arms) > 1 else ('union', arms)
+            if arms and not nonnull:
+                return 'nullable', [ast.copy_location(ast.Constant(value=None), annotation)]
+            if len(nonnull) != len(arms):
+                inner = nonnull[0] if len(nonnull) == 1 else ast.copy_location(
+                    ast.Subscript(value=ast.Name(id='Union'), slice=ast.Tuple(elts=nonnull)), annotation)
+                return 'nullable', [inner]
+            return 'union', arms
         if isinstance(annotation, ast.Subscript):
             name = ast.unparse(self.resolve(annotation.value))
             if name.startswith('typing.'):
                 name = name[7:]
             children = list(annotation.slice.elts) if isinstance(annotation.slice, ast.Tuple) else [annotation.slice]
-            if name == 'Optional' and len(children) == 1:
-                return 'nullable', children
-            if name == 'Union':
-                nonnull = [child for child in children if ast.unparse(self.resolve(child)) != 'None']
-                return ('nullable', nonnull) if len(nonnull) == 1 and len(children) > 1 else ('union', children)
             return name, children
         return ast.unparse(annotation), []
 
@@ -466,6 +526,10 @@ class Lowering:
         arity = {'nullable': 1, 'HostOptional': 1, 'list': 1, 'set': 1, 'dict': 2}
         if shape in arity:
             return len(children) == arity[shape] and all(self.is_scalar_annotation(child) for child in children)
+        if shape == 'union':
+            return all(self.is_scalar_annotation(child) for child in children)
+        if ast.unparse(self.resolve(annotation)) in self.codecs:
+            return True
         return shape in ('int', 'str', 'bool', 'float', 'bytes', 'None', 'Any', 'object')
 
     def scalar_parameters(self, fn):
@@ -483,6 +547,11 @@ class Lowering:
     def validate_default(self, node, value, annotation, typ):
         """Check literal values against recursive descriptors before creating recipes."""
         shape, children = self.type_parts(annotation)
+        if shape == 'union':
+            self.union_default_arm(node, value, children)
+            return
+        if ast.unparse(self.resolve(annotation)) in self.codecs:
+            self.error(node, 'nominal default requires a typed recipe. Use = ... and supply HostDefault.recipe')
         if shape == 'Any':
             return
         if shape == 'nullable':
@@ -521,6 +590,16 @@ class Lowering:
             for item, child in zip(value, children):
                 self.validate_default(node, item, child, typ)
 
+    def union_default_arm(self, node, value, children):
+        """Select the first arm whose full default validation succeeds."""
+        for index, child in enumerate(children):
+            try:
+                self.validate_default(node, value, child, self.descriptor(child)[0])
+            except ValueError:
+                continue
+            return index, child
+        self.error(node, 'union default matches no arm. Use a compatible literal or a typed recipe with = ...')
+
     def validate_numeric_default(self, node, value, typ):
         """Apply scalar numeric bounds at every descriptor depth."""
         if typ == 'int' and abs(value) > PORTABLE_INT_LIMIT:
@@ -550,7 +629,7 @@ class Lowering:
         if value is None and typ.endswith('?'):
             return f'HostDefault<{typ}>.value(null)'
         if typ.endswith('?') and value is not Ellipsis and not isinstance(value, (list, dict, set, tuple)):
-            inner = self.scalar_default(node, typ[:-1])
+            inner = self.scalar_default(node, typ[:-1], self.type_parts(annotation)[1][0])
             return f'HostDefault<{typ}>.value(' + inner.split('.value(', 1)[1]
         def needs_recipe(item):
             return item is Ellipsis or isinstance(item, (list, dict, set)) or (
@@ -561,6 +640,11 @@ class Lowering:
             parameter = self.identifier(parameter, node, stem=True)
             name = camel(owner + '_' + parameter) + 'Default'
             return self.member(name, f'HostDefault<{typ}>', ('default', self.context))
+        if typ == 'HostUnion':
+            index, child = self.union_default_arm(node, value, self.type_parts(annotation)[1])
+            inner = self.scalar_default(node, self.descriptor(child)[0], child)
+            expression = inner.split('.value(', 1)[1][:-1]
+            return f'HostDefault<HostUnion>.value(HostUnion({index}, {expression}))'
         expression = None
         if typ == 'MontyValue':
             expression = self.tagged_default(node, value)
@@ -708,7 +792,7 @@ class Lowering:
                 types.append(field_type)
                 lines.append(f'  final {field_type} {field};')
                 marker = self.scalar_default(default, typ, arg.annotation) if default is not None else None
-                has_recipe |= marker is not None and marker.startswith('supplement.')
+                has_recipe |= 'supplement.' in descriptor or marker is not None and marker.startswith('supplement.')
                 suffix = f', defaultValue: {marker}' if marker else ''
                 const = '' if marker or '(' in descriptor else 'const '
                 descriptors.append(f'{const}HostParameter<{typ}>.{kind}({quote(arg.arg)}, {descriptor}{suffix})')
@@ -720,6 +804,7 @@ class Lowering:
             lines.append('}')
             self.context = fn.name + '.return'
             result, descriptor = self.descriptor(fn.returns)
+            has_recipe |= 'supplement.' in descriptor
             is_async = isinstance(fn, ast.AsyncFunctionDef)
             callback_result = f'Future<{result}>' if is_async else result
             docs = ast.get_docstring(fn)
@@ -751,7 +836,7 @@ class Lowering:
                                 signature=signature, product=product, result=result,
                                 unpack=', '.join(values), shape=shape, parameters=descriptors,
                                 has_recipe=has_recipe, is_async=is_async, docs=quote(docs) if docs else 'null'))
-        recipe_members = {name: typ for name, typ in self.members.items() if typ.startswith('HostDefault<')}
+        recipe_members = {name: typ for name, typ in self.members.items() if typ.startswith(('HostDefault<', 'HostCodec<'))}
         if recipe_members:
             supplement = '_$' + mod + 'Supplement'
             lines += [f'final class {supplement} {{',

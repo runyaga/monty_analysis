@@ -4,7 +4,7 @@ final class _$TypesModuleNestedArgs {
   const _$TypesModuleNestedArgs(this.value);
   final List<Map<int, List<Object?>>> value;
 }
-HostSignature<List<Map<int, List<Object?>>>, List<Map<int, List<Object?>>>> _$TypesModuleNestedSignature(_$TypesModuleSupplement supplement) => HostSignature.parameter(HostParameter<List<Map<int, List<Object?>>>>.positionalOrKeyword('value', HostTypes.list(HostTypes.map(HostTypes.intValue, HostTypes.tuple([HostTypes.string, HostTypes.set(HostTypes.boolean), HostTypes.list(HostTypes.nullable(HostTypes.intValue))]))), defaultValue: supplement.nestedValueDefault)).returns(HostTypes.list(HostTypes.map(HostTypes.intValue, HostTypes.tuple([HostTypes.string, HostTypes.set(HostTypes.boolean), HostTypes.list(HostTypes.nullable(HostTypes.intValue))]))));
+HostSignature<List<Map<int, List<Object?>>>, List<Map<int, List<Object?>>>> _$TypesModuleNestedSignature(_$TypesModuleSupplement supplement) => HostSignature.parameter(HostParameter<List<Map<int, List<Object?>>>>.positionalOrKeyword('value', HostTypes.list(HostTypes.map(HostTypes.intValue, HostTypes.tuple([HostTypes.string, HostTypes.set<bool>(HostTypes.boolean), HostTypes.list<int?>(HostTypes.nullable(HostTypes.intValue))]))), defaultValue: supplement.nestedValueDefault)).returns(HostTypes.list(HostTypes.map(HostTypes.intValue, HostTypes.tuple([HostTypes.string, HostTypes.set<bool>(HostTypes.boolean), HostTypes.list<int?>(HostTypes.nullable(HostTypes.intValue))]))));
 HostCallableShape _$TypesModuleNestedShape(_$TypesModuleSupplement supplement) {
   final signature = _$TypesModuleNestedSignature(supplement);
   return HostCallableShape(
@@ -81,7 +81,7 @@ final _$TypesModuleOmittedShape = HostCallableShape(
 final class _$TypesModuleLaterArgs {
   const _$TypesModuleLaterArgs();
 }
-final _$TypesModuleLaterSignature = HostSignature.empty().returns(HostTypes.tuple([HostTypes.list(HostTypes.intValue), HostTypes.map(HostTypes.boolean, HostTypes.set(HostTypes.string))]));
+final _$TypesModuleLaterSignature = HostSignature.empty().returns(HostTypes.tuple([HostTypes.list<int>(HostTypes.intValue), HostTypes.map<bool, Set<String>>(HostTypes.boolean, HostTypes.set(HostTypes.string))]));
 final _$TypesModuleLaterShape = HostCallableShape(
   parameters: _$TypesModuleLaterSignature.shape.parameters,
   result: _$TypesModuleLaterSignature.shape.result,
