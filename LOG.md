@@ -880,3 +880,30 @@ F7 still needs full presentation and registered-name agreement checks for import
 F8 still needs parameter-position checks for `HostOptional`.
 F9 CLI generation, required-runtime failure and equal-typed parameter order checks are covered by this slice.
 G6 remains open.
+
+## 2026-12-05 H5 slice 2: construction safety
+
+Hostgen rejects HostOptional outside whole non-variadic parameters and rejects duplicate normalized parameter names.
+Async declarations fail with an actionable error naming the missing HostSignature.bindAsync method and HostRecovery type.
+The checked runtime commit is 81c9d76e4.
+Function and parameter names use the parser's NFKC spelling. Module spellings that need normalization fail with a correction.
+Dotted modules include their parent declarations. Sandbox module roots remain reserved.
+Container and tuple literals generate typed recipes from their source values, including nullable MontyValue tuple elements.
+Agreement probes cover bool widening, both portable integer boundaries, positional-only calls, nullable values, defaults and containers.
+Async agreement inputs fail at generation until the runtime exports the required APIs.
+The verifier compares presentation names and manifest names with generated registration membership.
+The restored identifier probe covers 592 spellings in both forms and both registration modes.
+The construction probe captures successful emitter regressions and crosses annotations with parameter kinds and integer policies.
+All 508 generated cases pass strict analysis and bind through HostBindings in real sessions.
+
+Acceptance tails:
+
+- `python3 -m unittest discover -s test -p 'test*.py'`: `Ran 91 tests`, `OK`.
+- `MONTY_ANALYSIS_REQUIRE_RUNTIME=1 python3 test/fixtures/runtime_consumer/verify.py`: `PASS: 508 generated cases construct and bind in real sessions`.
+- The verifier also reports `PASS: 592 adversarial identifier spellings with defaults and variadics in both forms and registration modes`.
+- `dart --suppress-analytics analyze --fatal-infos`: `No issues found!`.
+- `dart --suppress-analytics test`: `00:17 +12 ~1: All tests passed!`.
+- `cd plugin && dart --suppress-analytics test`: `00:00 +36: All tests passed!`.
+
+One Dart test skips because the optional native checker asset is absent.
+No files are staged or committed. No source files in dart_monty2 changed.

@@ -2,98 +2,133 @@
   "module": "free",
   "probes": [
     {
-      "call": "free_order(first=1, second=None)",
+      "call": "free_order(first=1, second=1)",
       "case": "declared",
       "declaration": "free_order",
       "expected": "accepted",
       "parameter": "first"
     },
     {
-      "call": "free_order(first='wrong', second=None)",
+      "call": "free_order(first='wrong', second=1)",
       "case": "wrong-type",
-      "declaration": "free_order",
-      "expected": "TypeError",
-      "parameter": "first"
-    },
-    {
-      "call": "free_order(first=True, second=None)",
-      "case": "bool-for-int",
-      "declaration": "free_order",
-      "expected": "TypeError",
-      "parameter": "first"
-    },
-    {
-      "call": "free_order(first=9007199254740993, second=None)",
-      "case": "past-53-bits",
-      "declaration": "free_order",
-      "expected": "accepted",
-      "parameter": "first"
-    },
-    {
-      "call": "free_order(first=9223372036854775808, second=None)",
-      "case": "past-63-bits",
-      "declaration": "free_order",
-      "expected": "accepted",
-      "parameter": "first"
-    },
-    {
-      "call": "free_order(first=None, second=None)",
-      "case": "none",
       "declaration": "free_order",
       "expected": "TypeError",
       "parameter": "first"
     },
     {
       "call": "free_order(first=None, second=1)",
-      "case": "declared",
-      "declaration": "free_order",
-      "expected": "accepted",
-      "parameter": "second"
-    },
-    {
-      "call": "free_order(first=None, second='wrong')",
-      "case": "wrong-type",
-      "declaration": "free_order",
-      "expected": "TypeError",
-      "parameter": "second"
-    },
-    {
-      "call": "free_order(first=None, second=True)",
-      "case": "bool-for-int",
-      "declaration": "free_order",
-      "expected": "TypeError",
-      "parameter": "second"
-    },
-    {
-      "call": "free_order(first=None, second=9007199254740993)",
-      "case": "past-53-bits",
-      "declaration": "free_order",
-      "expected": "accepted",
-      "parameter": "second"
-    },
-    {
-      "call": "free_order(first=None, second=9223372036854775808)",
-      "case": "past-63-bits",
-      "declaration": "free_order",
-      "expected": "accepted",
-      "parameter": "second"
-    },
-    {
-      "call": "free_order(first=None, second=None)",
       "case": "none",
       "declaration": "free_order",
       "expected": "TypeError",
-      "parameter": "second"
+      "parameter": "first"
     },
     {
-      "call": "free_order()",
+      "call": "free_order(first=True, second=1)",
+      "case": "bool-for-int",
+      "declaration": "free_order",
+      "expected": "accepted",
+      "parameter": "first"
+    },
+    {
+      "call": "free_order(first=-9007199254740992, second=1)",
+      "case": "integer--9007199254740992",
+      "declaration": "free_order",
+      "expected": "accepted",
+      "parameter": "first"
+    },
+    {
+      "call": "free_order(first=9007199254740992, second=1)",
+      "case": "integer-9007199254740992",
+      "declaration": "free_order",
+      "expected": "accepted",
+      "parameter": "first"
+    },
+    {
+      "call": "free_order(first=-9007199254740993, second=1)",
+      "case": "integer--9007199254740993",
+      "declaration": "free_order",
+      "expected": "TypeError",
+      "parameter": "first"
+    },
+    {
+      "call": "free_order(first=9007199254740993, second=1)",
+      "case": "integer-9007199254740993",
+      "declaration": "free_order",
+      "expected": "TypeError",
+      "parameter": "first"
+    },
+    {
+      "call": "free_order(second=1)",
       "case": "missing-required",
       "declaration": "free_order",
       "expected": "TypeError",
       "parameter": "first"
     },
     {
-      "call": "free_order(unexpected=1)",
+      "call": "free_order(first=1, second=1)",
+      "case": "declared",
+      "declaration": "free_order",
+      "expected": "accepted",
+      "parameter": "second"
+    },
+    {
+      "call": "free_order(first=1, second='wrong')",
+      "case": "wrong-type",
+      "declaration": "free_order",
+      "expected": "TypeError",
+      "parameter": "second"
+    },
+    {
+      "call": "free_order(first=1, second=None)",
+      "case": "none",
+      "declaration": "free_order",
+      "expected": "TypeError",
+      "parameter": "second"
+    },
+    {
+      "call": "free_order(first=1, second=True)",
+      "case": "bool-for-int",
+      "declaration": "free_order",
+      "expected": "accepted",
+      "parameter": "second"
+    },
+    {
+      "call": "free_order(first=1, second=-9007199254740992)",
+      "case": "integer--9007199254740992",
+      "declaration": "free_order",
+      "expected": "accepted",
+      "parameter": "second"
+    },
+    {
+      "call": "free_order(first=1, second=9007199254740992)",
+      "case": "integer-9007199254740992",
+      "declaration": "free_order",
+      "expected": "accepted",
+      "parameter": "second"
+    },
+    {
+      "call": "free_order(first=1, second=-9007199254740993)",
+      "case": "integer--9007199254740993",
+      "declaration": "free_order",
+      "expected": "TypeError",
+      "parameter": "second"
+    },
+    {
+      "call": "free_order(first=1, second=9007199254740993)",
+      "case": "integer-9007199254740993",
+      "declaration": "free_order",
+      "expected": "TypeError",
+      "parameter": "second"
+    },
+    {
+      "call": "free_order(first=1)",
+      "case": "missing-required",
+      "declaration": "free_order",
+      "expected": "TypeError",
+      "parameter": "second"
+    },
+    {
+      "call": "free_order(first=1, second=1, unexpected=1)",
       "case": "unexpected-keyword",
       "declaration": "free_order",
       "expected": "TypeError",

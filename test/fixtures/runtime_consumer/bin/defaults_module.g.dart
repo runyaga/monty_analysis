@@ -11,14 +11,14 @@ final class _$DefaultsModuleValuesArgs {
   final () empty;
   final MontyValue tagged;
 }
-final _$DefaultsModuleValuesSignature = HostSignature.parameter(HostParameter<int>.positionalOnly('count', HostTypes.intValue, defaultValue: HostDefault<int>.value(-2))).and(HostParameter<String>.positionalOrKeyword('label', HostTypes.string, defaultValue: HostDefault<String>.value('cost \$5'))).and(HostParameter<bool>.keywordOnly('enabled', HostTypes.boolean, defaultValue: HostDefault<bool>.value(true))).and(HostParameter<double>.keywordOnly('ratio', HostTypes.floatValue, defaultValue: HostDefault<double>.value(-0.0))).and(HostParameter<Uint8List>.keywordOnly('payload', HostTypes.bytes, defaultValue: HostDefault<Uint8List>.value(Uint8List.fromList([0, 255])))).and(HostParameter<()>.keywordOnly('empty', HostTypes.none, defaultValue: HostDefault<()>.value(()))).and(HostParameter<MontyValue>.keywordOnly('tagged', HostTypes.any, defaultValue: HostDefault<MontyValue>.value(MontyTuple([const MontyNone(), const MontyInt(3), const MontyString('ok')])))).returns(HostTypes.intValue);
+final _$DefaultsModuleValuesSignature = HostSignature.parameter(HostParameter<int>.positionalOnly('count', HostTypes.intValue, defaultValue: HostDefault<int>.value(-2))).and(HostParameter<String>.positionalOrKeyword('label', HostTypes.string, defaultValue: HostDefault<String>.value('cost \$5'))).and(HostParameter<bool>.keywordOnly('enabled', HostTypes.boolean, defaultValue: HostDefault<bool>.value(true))).and(HostParameter<double>.keywordOnly('ratio', HostTypes.floatValue, defaultValue: HostDefault<double>.value(-0.0))).and(HostParameter<Uint8List>.keywordOnly('payload', HostTypes.bytes, defaultValue: HostDefault<Uint8List>.value(Uint8List.fromList([0, 255])))).and(HostParameter<()>.keywordOnly('empty', HostTypes.none, defaultValue: HostDefault<()>.value(()))).and(HostParameter<MontyValue>.keywordOnly('tagged', HostTypes.any, defaultValue: HostDefault<MontyValue>.recipe(id: 'values.tagged', version: 1, create: () => MontyTuple([const MontyNone(), const MontyInt(3), const MontyString('ok')])))).returns(HostTypes.intValue);
 final _$DefaultsModuleValuesShape = _$DefaultsModuleValuesSignature.shape;
 final class _$DefaultsModuleRecipesArgs {
   const _$DefaultsModuleRecipesArgs(this.value, this.tagged);
   final int value;
   final MontyValue tagged;
 }
-HostSignature<(int, MontyValue), int> _$DefaultsModuleRecipesSignature(_$DefaultsModuleSupplement supplement) => HostSignature.parameter(HostParameter<int>.positionalOrKeyword('value', HostTypes.intValue, defaultValue: supplement.recipesValueDefault)).and(HostParameter<MontyValue>.keywordOnly('tagged', HostTypes.any, defaultValue: supplement.recipesTaggedDefault)).returns(HostTypes.intValue);
+HostSignature<(int, MontyValue), int> _$DefaultsModuleRecipesSignature(_$DefaultsModuleSupplement supplement) => HostSignature.parameter(HostParameter<int>.positionalOrKeyword('value', HostTypes.intValue, defaultValue: supplement.recipesValueDefault)).and(HostParameter<MontyValue>.keywordOnly('tagged', HostTypes.any, defaultValue: HostDefault<MontyValue>.recipe(id: 'recipes.tagged', version: 1, create: () => MontyList([])))).returns(HostTypes.intValue);
 HostCallableShape _$DefaultsModuleRecipesShape(_$DefaultsModuleSupplement supplement) => _$DefaultsModuleRecipesSignature(supplement).shape;
 final class _$DefaultsModuleCollectArgs {
   const _$DefaultsModuleCollectArgs(this.first, this.items, this.requiredFlag, this.label, this.options);
@@ -47,9 +47,8 @@ final class _$DefaultsModuleTagsArgs {
 final _$DefaultsModuleTagsSignature = HostSignature.parameter(HostParameter<MontyValue>.positionalOrKeyword('raw', HostTypes.any, defaultValue: HostDefault<MontyValue>.value(MontyBytes([120])))).and(HostParameter<MontyValue>.positionalOrKeyword('integer', HostTypes.any, defaultValue: HostDefault<MontyValue>.value(MontyBigInt(BigInt.parse('18446744073709551616'))))).and(HostParameter<MontyValue>.positionalOrKeyword('flag', HostTypes.any, defaultValue: HostDefault<MontyValue>.value(const MontyBool(false)))).and(HostParameter<MontyValue>.positionalOrKeyword('number', HostTypes.any, defaultValue: HostDefault<MontyValue>.value(const MontyFloat(1.5)))).returns(HostTypes.none);
 final _$DefaultsModuleTagsShape = _$DefaultsModuleTagsSignature.shape;
 final class _$DefaultsModuleSupplement {
-  const _$DefaultsModuleSupplement({required this.recipesValueDefault, required this.recipesTaggedDefault});
+  const _$DefaultsModuleSupplement({required this.recipesValueDefault});
   final HostDefault<int> recipesValueDefault;
-  final HostDefault<MontyValue> recipesTaggedDefault;
 }
 ExternalModule _$defaults_moduleModule({
   required _$DefaultsModuleSupplement supplement,

@@ -6,6 +6,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from construction_probe import verify_construction
+
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[2]
 RUNTIME = Path(os.environ.get('DART_MONTY2_PATH', ROOT.parents[3] / 'dart_monty2')).expanduser().resolve()
@@ -41,9 +43,14 @@ try:
     run('dart', '--suppress-analytics', 'pub', 'get')
     run('dart', '--packages=' + str(REPO / '.dart_tool/package_config.json'),
         str(REPO / 'bin/hostgen.dart'))
+    manifest = json.loads((ROOT / 'hostgen.manifest.json').read_text())
+    names = {declaration['name'] for path in (ROOT / 'hostgen').rglob('*.declarations.json')
+             for declaration in json.loads(path.read_text())['declarations']}
+    assert sorted(names) == manifest['declaredNames'], 'manifest membership differs from declarations'
     run('dart', '--suppress-analytics', 'analyze', '--fatal-infos')
     run('dart', '--suppress-analytics', 'compile', 'kernel', 'bin/probe.dart', '-o', '.dart_tool/probe.dill')
     run('dart', '.dart_tool/probe.dill')
+    verify_construction(REPO, ROOT, RUNTIME, run)
     with tempfile.TemporaryDirectory(prefix='hostgen-negative-', dir=ROOT / '.dart_tool') as temporary:
         negative = Path(temporary)
         for source in (ROOT / 'bin').glob('*.dart'):

@@ -18,8 +18,8 @@ final class _$UnionsModuleContainersArgs {
   const _$UnionsModuleContainersArgs(this.value);
   final HostUnion value;
 }
-HostSignature<HostUnion, HostUnion> _$UnionsModuleContainersSignature(_$UnionsModuleSupplement supplement) => HostSignature.parameter(HostParameter<HostUnion>.positionalOrKeyword('value', HostTypes.union([HostTypes.list<int>(HostTypes.intValue), HostTypes.set<String>(HostTypes.string)]), defaultValue: supplement.containersValueDefault)).returns(HostTypes.union([HostTypes.list<int>(HostTypes.intValue), HostTypes.set<String>(HostTypes.string)]));
-HostCallableShape _$UnionsModuleContainersShape(_$UnionsModuleSupplement supplement) => _$UnionsModuleContainersSignature(supplement).shape;
+final _$UnionsModuleContainersSignature = HostSignature.parameter(HostParameter<HostUnion>.positionalOrKeyword('value', HostTypes.union([HostTypes.list<int>(HostTypes.intValue), HostTypes.set<String>(HostTypes.string)]), defaultValue: HostDefault<HostUnion>.recipe(id: 'containers.value', version: 1, create: () => HostUnion(0, <int>[])))).returns(HostTypes.union([HostTypes.list<int>(HostTypes.intValue), HostTypes.set<String>(HostTypes.string)]));
+final _$UnionsModuleContainersShape = _$UnionsModuleContainersSignature.shape;
 final class _$UnionsModuleLiteralsArgs {
   const _$UnionsModuleLiteralsArgs(this.value);
   final HostUnion value;
@@ -51,8 +51,7 @@ final class _$UnionsModuleWrappedArgs {
 HostSignature<List<HostUnion>, Map<String, Token>> _$UnionsModuleWrappedSignature(_$UnionsModuleSupplement supplement) => HostSignature.parameter(HostParameter<List<HostUnion>>.positionalOrKeyword('value', HostTypes.list(HostTypes.union([HostTypes.nominal<Token, MontyValue>('unions_module.Token', payload: HostTypes.any, codec: supplement.tokenCodec, codecId: 'unions_module.Token', codecVersion: 1), HostTypes.string])))).returns(HostTypes.map(HostTypes.string, HostTypes.nominal<Token, MontyValue>('unions_module.Token', payload: HostTypes.any, codec: supplement.tokenCodec, codecId: 'unions_module.Token', codecVersion: 1)));
 HostCallableShape _$UnionsModuleWrappedShape(_$UnionsModuleSupplement supplement) => _$UnionsModuleWrappedSignature(supplement).shape;
 final class _$UnionsModuleSupplement {
-  const _$UnionsModuleSupplement({required this.containersValueDefault, required this.tokenCodec, required this.nominalValueDefault});
-  final HostDefault<HostUnion> containersValueDefault;
+  const _$UnionsModuleSupplement({required this.tokenCodec, required this.nominalValueDefault});
   final HostCodec<Token, MontyValue> tokenCodec;
   final HostDefault<Token> nominalValueDefault;
 }
@@ -73,7 +72,7 @@ ExternalModule _$unions_moduleModule({
       (call, value) => $scalar(call, _$UnionsModuleScalarArgs(value)), docstring: null),
     _$UnionsModuleNullableSignature.bindSync('nullable',
       (call, value) => $nullable(call, _$UnionsModuleNullableArgs(value.$1, value.$2)), docstring: null),
-    _$UnionsModuleContainersSignature(supplement).bindSync('containers',
+    _$UnionsModuleContainersSignature.bindSync('containers',
       (call, value) => $containers(call, _$UnionsModuleContainersArgs(value)), docstring: null),
     _$UnionsModuleLiteralsSignature.bindSync('literals',
       (call, value) => $literals(call, _$UnionsModuleLiteralsArgs(value)), docstring: null),

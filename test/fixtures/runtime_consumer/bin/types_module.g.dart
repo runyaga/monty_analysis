@@ -28,8 +28,8 @@ final class _$TypesModuleEmptyArgs {
   const _$TypesModuleEmptyArgs(this.value);
   final List<Object?> value;
 }
-HostSignature<List<Object?>, List<Object?>> _$TypesModuleEmptySignature(_$TypesModuleSupplement supplement) => HostSignature.parameter(HostParameter<List<Object?>>.positionalOrKeyword('value', HostTypes.tuple([]), defaultValue: supplement.emptyValueDefault)).returns(HostTypes.tuple([]));
-HostCallableShape _$TypesModuleEmptyShape(_$TypesModuleSupplement supplement) => _$TypesModuleEmptySignature(supplement).shape;
+final _$TypesModuleEmptySignature = HostSignature.parameter(HostParameter<List<Object?>>.positionalOrKeyword('value', HostTypes.tuple([]), defaultValue: HostDefault<List<Object?>>.recipe(id: 'empty.value', version: 1, create: () => <Object?>[]))).returns(HostTypes.tuple([]));
+final _$TypesModuleEmptyShape = _$TypesModuleEmptySignature.shape;
 final class _$TypesModuleDefaultsArgs {
   const _$TypesModuleDefaultsArgs(this.items, this.flags, this.mapping, this.pair);
   final List<int> items;
@@ -37,8 +37,8 @@ final class _$TypesModuleDefaultsArgs {
   final Map<int, String> mapping;
   final List<Object?> pair;
 }
-HostSignature<(((List<int>, Set<bool>), Map<int, String>), List<Object?>), Map<int, String>> _$TypesModuleDefaultsSignature(_$TypesModuleSupplement supplement) => HostSignature.parameter(HostParameter<List<int>>.positionalOrKeyword('items', HostTypes.list(HostTypes.intValue), defaultValue: supplement.defaultsItemsDefault)).and(HostParameter<Set<bool>>.positionalOrKeyword('flags', HostTypes.set(HostTypes.boolean), defaultValue: supplement.defaultsFlagsDefault)).and(HostParameter<Map<int, String>>.positionalOrKeyword('mapping', HostTypes.map(HostTypes.intValue, HostTypes.string), defaultValue: supplement.defaultsMappingDefault)).and(HostParameter<List<Object?>>.positionalOrKeyword('pair', HostTypes.tuple([HostTypes.intValue, HostTypes.string]), defaultValue: supplement.defaultsPairDefault)).returns(HostTypes.map(HostTypes.intValue, HostTypes.string));
-HostCallableShape _$TypesModuleDefaultsShape(_$TypesModuleSupplement supplement) => _$TypesModuleDefaultsSignature(supplement).shape;
+final _$TypesModuleDefaultsSignature = HostSignature.parameter(HostParameter<List<int>>.positionalOrKeyword('items', HostTypes.list(HostTypes.intValue), defaultValue: HostDefault<List<int>>.recipe(id: 'defaults.items', version: 1, create: () => <int>[-9007199254740992, 9007199254740992]))).and(HostParameter<Set<bool>>.positionalOrKeyword('flags', HostTypes.set(HostTypes.boolean), defaultValue: HostDefault<Set<bool>>.recipe(id: 'defaults.flags', version: 1, create: () => <bool>{true}))).and(HostParameter<Map<int, String>>.positionalOrKeyword('mapping', HostTypes.map(HostTypes.intValue, HostTypes.string), defaultValue: HostDefault<Map<int, String>>.recipe(id: 'defaults.mapping', version: 1, create: () => <int, String>{1: 'a'}))).and(HostParameter<List<Object?>>.positionalOrKeyword('pair', HostTypes.tuple([HostTypes.intValue, HostTypes.string]), defaultValue: HostDefault<List<Object?>>.recipe(id: 'defaults.pair', version: 1, create: () => <Object?>[1, 'a']))).returns(HostTypes.map(HostTypes.intValue, HostTypes.string));
+final _$TypesModuleDefaultsShape = _$TypesModuleDefaultsSignature.shape;
 final class _$TypesModuleOmittedArgs {
   const _$TypesModuleOmittedArgs(this.value, this.nullable);
   final HostOptional<List<int>> value;
@@ -47,13 +47,8 @@ final class _$TypesModuleOmittedArgs {
 final _$TypesModuleOmittedSignature = HostSignature.parameter(HostParameter<HostOptional<List<int>>>.keywordOnly('value', HostTypes.omittable(HostTypes.list(HostTypes.intValue)))).and(HostParameter<HostOptional<String?>>.keywordOnly('nullable', HostTypes.omittable(HostTypes.nullable(HostTypes.string)))).returns(HostTypes.boolean);
 final _$TypesModuleOmittedShape = _$TypesModuleOmittedSignature.shape;
 final class _$TypesModuleSupplement {
-  const _$TypesModuleSupplement({required this.nestedValueDefault, required this.emptyValueDefault, required this.defaultsItemsDefault, required this.defaultsFlagsDefault, required this.defaultsMappingDefault, required this.defaultsPairDefault});
+  const _$TypesModuleSupplement({required this.nestedValueDefault});
   final HostDefault<List<Map<int, List<Object?>>>> nestedValueDefault;
-  final HostDefault<List<Object?>> emptyValueDefault;
-  final HostDefault<List<int>> defaultsItemsDefault;
-  final HostDefault<Set<bool>> defaultsFlagsDefault;
-  final HostDefault<Map<int, String>> defaultsMappingDefault;
-  final HostDefault<List<Object?>> defaultsPairDefault;
 }
 ExternalModule _$types_moduleModule({
   required _$TypesModuleSupplement supplement,
@@ -72,9 +67,9 @@ ExternalModule _$types_moduleModule({
       (call, value) => $nullable(call, _$TypesModuleNullableArgs(value.$1.$1.$1, value.$1.$1.$2, value.$1.$2, value.$2)), docstring: null),
     _$TypesModuleLiteralsSignature.bindSync('literals',
       (call, value) => $literals(call, _$TypesModuleLiteralsArgs(value.$1.$1, value.$1.$2, value.$2)), docstring: null),
-    _$TypesModuleEmptySignature(supplement).bindSync('empty',
+    _$TypesModuleEmptySignature.bindSync('empty',
       (call, value) => $empty(call, _$TypesModuleEmptyArgs(value)), docstring: null),
-    _$TypesModuleDefaultsSignature(supplement).bindSync('defaults',
+    _$TypesModuleDefaultsSignature.bindSync('defaults',
       (call, value) => $defaults(call, _$TypesModuleDefaultsArgs(value.$1.$1.$1, value.$1.$1.$2, value.$1.$2, value.$2)), docstring: null),
     _$TypesModuleOmittedSignature.bindSync('omitted',
       (call, value) => $omitted(call, _$TypesModuleOmittedArgs(value.$1, value.$2)), docstring: null),

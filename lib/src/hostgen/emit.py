@@ -10,6 +10,7 @@ import subprocess
 import sys
 import textwrap
 import copy
+import unicodedata
 from typing import NamedTuple
 
 
@@ -53,9 +54,15 @@ class Lowering:
             self.tree = ast.parse(self.source, filename=job['source_path'])
         except SyntaxError as error:
             raise ValueError(f'{job["source_path"]}:{(error.lineno or 1) + job.get("source_line", 0)}:{(error.offset or 1) + self.indents[(error.lineno or 1)-1]}: MONTY_SYNTAX {error.msg}') from error
+        except ValueError as error:
+            raise ValueError(f'{job["source_path"]}:1:1: MONTY_SYNTAX {error}. '
+                             'Use Python names whose NFKC spelling is not a keyword') from error
         if any(not part.isidentifier() or keyword.iskeyword(part) for part in job['name'].split('.')):
             self.config_error('name', f'invalid module name: {job["name"]}. Use a Python identifier that is not a Python keyword')
-        if not job['inline'] and job['name'] in SANDBOX_MODULE_NAMES:
+        normalized = unicodedata.normalize('NFKC', job['name'])
+        if normalized != job['name']:
+            self.config_error('name', f'module name normalizes to {normalized!r}. Use that spelling in the configuration')
+        if not job['inline'] and job['name'].split('.')[0] in SANDBOX_MODULE_NAMES:
             self.config_error('name', f'invalid module name: {job["name"]}. Choose a name not provided by the sandbox')
         for node in ast.walk(self.tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -294,7 +301,7 @@ class Lowering:
             self.error(annotation, 'nominal name must contain Python identifiers. Use a qualified class name')
         return text
 
-    def validate_type_constraints(self, annotation):
+    def validate_type_constraints(self, annotation, *, parameter=False):
         """Reject ADR-incompatible shapes even when another type defers routing."""
         if annotation is None:
             return
@@ -311,6 +318,9 @@ class Lowering:
                     self.validate_type_constraints(arm)
                 return
         shape, children = self.type_parts(annotation)
+        if shape == 'HostOptional' and not parameter:
+            self.error(annotation, 'HostOptional[T] requires a whole non-variadic parameter annotation. '
+                       'Use T | None for nullable returns or container elements')
         if shape == 'tuple':
             if not isinstance(annotation, ast.Subscript):
                 self.error(annotation, 'bare tuple requires fixed elements. Use tuple[()] or tuple[int, str]')
@@ -355,11 +365,16 @@ class Lowering:
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 self.error(node, 'unsupported module statement. Use hand-written declarations')
             if isinstance(node, ast.AsyncFunctionDef):
-                self.error(node, 'async declarations require bindAsync and HostRecovery, absent from H5. Use hand-written declarations when the runtime supports async binding')
+                self.error(node, 'async declarations require bindAsync and HostRecovery, absent from the dart_monty public API. '
+                           'Use a synchronous def until the runtime exports both names')
             if node.name in names or node.decorator_list:
                 self.error(node, 'decorators and @overload require hand-written declarations')
             names.add(node.name)
+            parameter_names = set()
             for arg, _, _ in self.scalar_parameters(node):
+                if arg.arg in parameter_names:
+                    self.error(arg, f'duplicate parameter name: {arg.arg}. Use distinct Python parameter names')
+                parameter_names.add(arg.arg)
                 if not self.is_scalar_annotation(arg.annotation):
                     self.error(arg, 'unsupported parameter type. Use hand-written declarations or configure a nominal codec')
             if not self.is_scalar_annotation(node.returns):
@@ -519,10 +534,33 @@ class Lowering:
 
     def default_uses_supplement(self, value, typ):
         """Identify recipe defaults from Python values and their Dart representation."""
-        def needs_recipe(item):
-            return item is Ellipsis or isinstance(item, (list, dict, set)) or (
-                isinstance(item, tuple) and any(needs_recipe(child) for child in item))
-        return needs_recipe(value) or isinstance(value, tuple) and typ != 'MontyValue'
+        return value is Ellipsis
+
+    def literal_expression(self, node, value, annotation):
+        """Render a literal in its descriptor's canonical Dart representation."""
+        shape, children = self.type_parts(annotation)
+        typ = self.descriptor(annotation).typ
+        if shape == 'nullable':
+            return 'null' if value is None else self.literal_expression(node, value, children[0])
+        if shape == 'Any':
+            return self.tagged_default(node, value)
+        if shape == 'union':
+            index, child = self.union_default_arm(node, value, children)
+            return f'HostUnion({index}, {self.literal_expression(node, value, child)})'
+        if shape in ('list', 'set', 'tuple'):
+            values = sorted(value, key=repr) if shape == 'set' else value
+            elements = [self.literal_expression(node, item, children[index] if shape == 'tuple' else children[0])
+                        for index, item in enumerate(values)]
+            generic = 'Object?' if shape == 'tuple' else self.descriptor(children[0]).typ
+            left, right = ('{', '}') if shape == 'set' else ('[', ']')
+            return f'<{generic}>' + left + ', '.join(elements) + right
+        if shape == 'dict':
+            entries = [self.literal_expression(node, key, children[0]) + ': ' +
+                       self.literal_expression(node, item, children[1]) for key, item in value.items()]
+            generic = ', '.join(self.descriptor(child).typ for child in children)
+            return f'<{generic}>{{' + ', '.join(entries) + '}'
+        literal = ast.copy_location(ast.Constant(value=value), node)
+        return self.scalar_default(literal, typ, annotation).split('.value(', 1)[1][:-1]
 
     def scalar_default(self, node, typ, annotation=None):
         """Keep recipe identity in typed supplements and literals in declaration data."""
@@ -542,6 +580,10 @@ class Lowering:
             self.validate_default(node, value, annotation, typ)
         if value is None and typ.endswith('?'):
             return f'HostDefault<{typ}>.value(null)'
+        if isinstance(value, (list, dict, set, tuple)):
+            expression = self.literal_expression(node, value, annotation)
+            return (f'HostDefault<{typ}>.recipe(id: {quote(self.context)}, version: 1, '
+                    f'create: () => {expression})')
         if typ.endswith('?') and value is not Ellipsis and not isinstance(value, (list, dict, set, tuple)):
             inner = self.scalar_default(node, typ[:-1], self.type_parts(annotation)[1][0])
             return f'HostDefault<{typ}>.value(' + inner.split('.value(', 1)[1]
@@ -588,6 +630,8 @@ class Lowering:
         return repr(value)
 
     def tagged_default(self, node, value):
+        if value is Ellipsis:
+            return 'const MontyEllipsis()'
         if value is None:
             return 'const MontyNone()'
         if type(value) is bool:
@@ -604,6 +648,13 @@ class Lowering:
             return 'MontyBytes([' + ', '.join(map(str, value)) + '])'
         if type(value) is tuple:
             return 'MontyTuple([' + ', '.join(self.tagged_default(node, item) for item in value) + '])'
+        if type(value) in (list, set):
+            kind = 'MontyList' if type(value) is list else 'MontySet'
+            values = sorted(value, key=repr) if type(value) is set else value
+            return kind + '([' + ', '.join(self.tagged_default(node, item) for item in values) + '])'
+        if type(value) is dict:
+            return 'MontyDict([' + ', '.join('(' + self.tagged_default(node, key) + ', ' +
+                self.tagged_default(node, item) + ')' for key, item in value.items()) + '])'
         self.error(node, 'unsupported tagged default')
 
     def emit_scalar_registration(self, entries, base, module_name, module_docs):
@@ -624,14 +675,17 @@ class Lowering:
         if job['inline']:
             lines.append('  return HostBindings(functions: [')
         else:
-            lines.append(f'  return ExternalModule.declared({quote(module_name)},')
+            parts = module_name.split('.')
+            parents = ''.join(f'ExternalModule.declared({quote(".".join(parts[:index]))}, modules: ['
+                              for index in range(1, len(parts)))
+            lines.append(f'  return {parents}ExternalModule.declared({quote(module_name)},')
             lines.append(f'    docstring: {quote(module_docs) if module_docs else "null"}, functions: [')
         for entry in entries:
             method, args, result, declaration = entry['callback']
             signature = entry['signature'] + ('(supplement)' if entry['has_recipe'] else '')
             lines.append(f'    {signature}.bindSync({quote(declaration[0])},')
             lines.append(f'      (call, value) => {entry["parameter"]}(call, {args}({entry["unpack"]})), docstring: {entry["docs"]}),')
-        lines += ['  ]);', '}']
+        lines += ['  ])' + ('])' * (len(module_name.split('.')) - 1) if not job['inline'] else '') + ';', '}']
         if job['form'] == 'class':
             lines.append(f'abstract interface class {stem}Host {{')
             for entry in entries:
@@ -730,9 +784,9 @@ class Lowering:
 
     def emit(self):
         for node in ast.walk(self.tree):
-            if isinstance(node, ast.arg):
-                self.validate_type_constraints(node.annotation)
-            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for arg, _, kind in self.scalar_parameters(node):
+                    self.validate_type_constraints(arg.annotation, parameter=kind not in ('varArgs', 'varKeywords'))
                 self.validate_type_constraints(node.returns)
         scalar_functions = self.scalar_functions()
         self.context = ''
@@ -816,44 +870,96 @@ def presentations(lowering):
 
 
 def agreement_probes(job):
-    """Build checker/decoder call probes without changing generated bindings."""
-    tree = ast.parse(textwrap.dedent(job['source']))
+    """Build calls that follow runtime conversion and Python parameter kinds."""
+    lowering = Lowering(job)
+    lowering.emit()
     rows = []
-    functions = [(node.name, node) for node in tree.body
-                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-                 and not node.name.startswith('_')]
-    for cls in [node for node in tree.body if isinstance(node, ast.ClassDef)]:
-        functions.extend((f'{cls.name}.{node.name}', node) for node in cls.body
-                         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-                         and not node.name.startswith('_'))
-    for name, fn in functions:
-        args = fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs
-        defaults = [None] * (len(fn.args.posonlyargs + fn.args.args) - len(fn.args.defaults)) + fn.args.defaults
-        defaults = dict(zip([arg.arg for arg in fn.args.posonlyargs + fn.args.args], defaults))
-        defaults.update({arg.arg: default for arg, default in zip(fn.args.kwonlyargs, fn.args.kw_defaults)})
-        typed = [arg for arg in args if arg.annotation is not None]
-        for arg in typed:
-            typ = ast.unparse(arg.annotation)
-            valid = {'int': '1', 'float': '1.5', 'str': "'x'", 'bool': 'True', 'bytes': "b'x'",
-                     'None': 'None', 'Any': 'None', 'object': 'None', 'dict[str, str]': "{'x': 'y'}"}.get(typ, 'None')
-            invalid = "'wrong'" if typ not in ('str', 'bytes') else '1'
-            variants = [('declared', valid, 'accepted'), ('wrong-type', invalid, 'TypeError')]
-            if typ == 'int': variants.append(('bool-for-int', 'True', 'TypeError'))
-            if typ == 'float': variants.append(('int-for-float', '1', 'accepted'))
-            if typ == 'int':
-                variants += [('past-53-bits', '9007199254740993', 'accepted'),
-                             ('past-63-bits', '9223372036854775808', 'accepted')]
-            variants.append(('none', 'None', 'TypeError'))
+
+    def sample(annotation):
+        shape, children = lowering.type_parts(annotation)
+        if shape in ('nullable', 'None', 'Any'):
+            return 'None'
+        if shape in ('union', 'HostOptional'):
+            return sample(children[0])
+        if shape == 'Literal':
+            return repr(ast.literal_eval(children[0]))
+        if any(sample(child) is None for child in children):
+            return None
+        if shape == 'tuple':
+            return '(' + ''.join(sample(child) + ',' for child in children) + ')'
+        if shape == 'list':
+            return '[' + sample(children[0]) + ']'
+        if shape == 'set':
+            return '{' + sample(children[0]) + '}'
+        if shape == 'dict':
+            return '{' + sample(children[0]) + ': ' + sample(children[1]) + '}'
+        return {'int': '1', 'float': '1.5', 'str': "'x'", 'bool': 'True', 'bytes': "b'x'"}.get(shape)
+
+    for fn in lowering.scalar_functions():
+        parameters = lowering.scalar_parameters(fn)
+        values = {arg.arg: sample(arg.annotation) for arg, _, _ in parameters}
+        if any(value is None for value in values.values()):
+            continue
+
+        def call(changed=None, value=None, omitted=()):
+            arguments = []
+            positional = any(kind == 'varArgs' and arg is changed for arg, _, kind in parameters)
+            omit_positional_tail = False
+            for arg, _, kind in parameters:
+                if arg.arg in omitted:
+                    omit_positional_tail |= kind == 'positionalOnly'
+                    continue
+                if omit_positional_tail and kind == 'positionalOnly':
+                    continue
+                expression = value if arg is changed else values[arg.arg]
+                if kind == 'positionalOnly' or positional and kind == 'positionalOrKeyword':
+                    arguments.append(expression)
+                elif kind == 'varArgs':
+                    if arg is changed:
+                        arguments.append(expression)
+                elif kind == 'varKeywords':
+                    if arg is changed:
+                        arguments.append('unexpected=' + expression)
+                else:
+                    arguments.append(arg.arg + '=' + expression)
+            return fn.name + '(' + ', '.join(arguments) + ')'
+
+        for arg, default, kind in parameters:
+            lowering.context = fn.name + '.' + arg.arg
+            shape, children = lowering.type_parts(arg.annotation)
+            variants = [('declared', values[arg.arg], 'accepted')]
+            annotation = children[0] if shape == 'HostOptional' else arg.annotation
+            def accepts(value):
+                try:
+                    lowering.validate_default(arg, value, annotation, lowering.descriptor(annotation).typ)
+                    return True
+                except ValueError:
+                    return False
+            wrong = next((repr(value) for value in (1, 'wrong', [], {}, b'wrong', 1.25)
+                          if not accepts(value)), None)
+            if wrong is not None:
+                variants.append(('wrong-type', wrong, 'TypeError'))
+            variants.append(('none', 'None', 'accepted' if accepts(None) else 'TypeError'))
+            if shape == 'int':
+                variants.append(('bool-for-int', 'True', 'accepted'))
+                for boundary in (-9007199254740992, 9007199254740992, -9007199254740993, 9007199254740993):
+                    expected = 'accepted' if lowering.descriptor(arg.annotation).typ == 'BigInt' or abs(boundary) <= PORTABLE_INT_LIMIT else 'TypeError'
+                    variants.append((f'integer-{boundary}', str(boundary), expected))
+            if shape == 'float':
+                variants.append(('int-for-float', '1', 'accepted'))
             for case, value, expected in variants:
-                call_args = [f'{a.arg}={value}' if a is arg else f'{a.arg}={"None" if a.annotation else "None"}' for a in typed]
-                rows.append({'declaration': name, 'parameter': arg.arg, 'case': case,
-                             'call': f'{name}(' + ', '.join(call_args) + ')', 'expected': expected})
-        missing = next((a for a in args if a.annotation is not None and defaults.get(a.arg) is None), None)
-        if missing is not None:
-            rows.append({'declaration': name, 'parameter': missing.arg, 'case': 'missing-required',
-                         'call': f'{name}()', 'expected': 'TypeError'})
-        rows.append({'declaration': name, 'parameter': None, 'case': 'unexpected-keyword',
-                     'call': f'{name}(unexpected=1)', 'expected': 'TypeError'})
+                rows.append(dict(declaration=fn.name, parameter=arg.arg, case=case,
+                                 call=call(arg, value), expected=expected))
+            if default is not None or shape == 'HostOptional':
+                rows.append(dict(declaration=fn.name, parameter=arg.arg, case='default',
+                                 call=call(omitted=(arg.arg,)), expected='accepted'))
+            elif kind not in ('varArgs', 'varKeywords'):
+                rows.append(dict(declaration=fn.name, parameter=arg.arg, case='missing-required',
+                                 call=call(omitted=(arg.arg,)), expected='TypeError'))
+        if not any(kind == 'varKeywords' for _, _, kind in parameters):
+            base = call()
+            rows.append(dict(declaration=fn.name, parameter=None, case='unexpected-keyword',
+                             call=base[:-1] + ('' if base.endswith('()') else ', ') + 'unexpected=1)', expected='TypeError'))
     return {'schema': 1, 'module': job['name'], 'probes': rows}
 
 

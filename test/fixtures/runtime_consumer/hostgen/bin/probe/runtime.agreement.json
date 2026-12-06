@@ -2,238 +2,420 @@
   "module": "runtime",
   "probes": [
     {
-      "call": "order(first=1, second=None)",
+      "call": "order(first=1, second=1)",
       "case": "declared",
       "declaration": "order",
       "expected": "accepted",
       "parameter": "first"
     },
     {
-      "call": "order(first='wrong', second=None)",
+      "call": "order(first='wrong', second=1)",
       "case": "wrong-type",
-      "declaration": "order",
-      "expected": "TypeError",
-      "parameter": "first"
-    },
-    {
-      "call": "order(first=True, second=None)",
-      "case": "bool-for-int",
-      "declaration": "order",
-      "expected": "TypeError",
-      "parameter": "first"
-    },
-    {
-      "call": "order(first=9007199254740993, second=None)",
-      "case": "past-53-bits",
-      "declaration": "order",
-      "expected": "accepted",
-      "parameter": "first"
-    },
-    {
-      "call": "order(first=9223372036854775808, second=None)",
-      "case": "past-63-bits",
-      "declaration": "order",
-      "expected": "accepted",
-      "parameter": "first"
-    },
-    {
-      "call": "order(first=None, second=None)",
-      "case": "none",
       "declaration": "order",
       "expected": "TypeError",
       "parameter": "first"
     },
     {
       "call": "order(first=None, second=1)",
-      "case": "declared",
-      "declaration": "order",
-      "expected": "accepted",
-      "parameter": "second"
-    },
-    {
-      "call": "order(first=None, second='wrong')",
-      "case": "wrong-type",
-      "declaration": "order",
-      "expected": "TypeError",
-      "parameter": "second"
-    },
-    {
-      "call": "order(first=None, second=True)",
-      "case": "bool-for-int",
-      "declaration": "order",
-      "expected": "TypeError",
-      "parameter": "second"
-    },
-    {
-      "call": "order(first=None, second=9007199254740993)",
-      "case": "past-53-bits",
-      "declaration": "order",
-      "expected": "accepted",
-      "parameter": "second"
-    },
-    {
-      "call": "order(first=None, second=9223372036854775808)",
-      "case": "past-63-bits",
-      "declaration": "order",
-      "expected": "accepted",
-      "parameter": "second"
-    },
-    {
-      "call": "order(first=None, second=None)",
       "case": "none",
       "declaration": "order",
       "expected": "TypeError",
-      "parameter": "second"
+      "parameter": "first"
     },
     {
-      "call": "order()",
+      "call": "order(first=True, second=1)",
+      "case": "bool-for-int",
+      "declaration": "order",
+      "expected": "accepted",
+      "parameter": "first"
+    },
+    {
+      "call": "order(first=-9007199254740992, second=1)",
+      "case": "integer--9007199254740992",
+      "declaration": "order",
+      "expected": "accepted",
+      "parameter": "first"
+    },
+    {
+      "call": "order(first=9007199254740992, second=1)",
+      "case": "integer-9007199254740992",
+      "declaration": "order",
+      "expected": "accepted",
+      "parameter": "first"
+    },
+    {
+      "call": "order(first=-9007199254740993, second=1)",
+      "case": "integer--9007199254740993",
+      "declaration": "order",
+      "expected": "TypeError",
+      "parameter": "first"
+    },
+    {
+      "call": "order(first=9007199254740993, second=1)",
+      "case": "integer-9007199254740993",
+      "declaration": "order",
+      "expected": "TypeError",
+      "parameter": "first"
+    },
+    {
+      "call": "order(second=1)",
       "case": "missing-required",
       "declaration": "order",
       "expected": "TypeError",
       "parameter": "first"
     },
     {
-      "call": "order(unexpected=1)",
+      "call": "order(first=1, second=1)",
+      "case": "declared",
+      "declaration": "order",
+      "expected": "accepted",
+      "parameter": "second"
+    },
+    {
+      "call": "order(first=1, second='wrong')",
+      "case": "wrong-type",
+      "declaration": "order",
+      "expected": "TypeError",
+      "parameter": "second"
+    },
+    {
+      "call": "order(first=1, second=None)",
+      "case": "none",
+      "declaration": "order",
+      "expected": "TypeError",
+      "parameter": "second"
+    },
+    {
+      "call": "order(first=1, second=True)",
+      "case": "bool-for-int",
+      "declaration": "order",
+      "expected": "accepted",
+      "parameter": "second"
+    },
+    {
+      "call": "order(first=1, second=-9007199254740992)",
+      "case": "integer--9007199254740992",
+      "declaration": "order",
+      "expected": "accepted",
+      "parameter": "second"
+    },
+    {
+      "call": "order(first=1, second=9007199254740992)",
+      "case": "integer-9007199254740992",
+      "declaration": "order",
+      "expected": "accepted",
+      "parameter": "second"
+    },
+    {
+      "call": "order(first=1, second=-9007199254740993)",
+      "case": "integer--9007199254740993",
+      "declaration": "order",
+      "expected": "TypeError",
+      "parameter": "second"
+    },
+    {
+      "call": "order(first=1, second=9007199254740993)",
+      "case": "integer-9007199254740993",
+      "declaration": "order",
+      "expected": "TypeError",
+      "parameter": "second"
+    },
+    {
+      "call": "order(first=1)",
+      "case": "missing-required",
+      "declaration": "order",
+      "expected": "TypeError",
+      "parameter": "second"
+    },
+    {
+      "call": "order(first=1, second=1, unexpected=1)",
       "case": "unexpected-keyword",
       "declaration": "order",
       "expected": "TypeError",
       "parameter": null
     },
     {
-      "call": "defaults(value=1)",
+      "call": "defaults(1)",
       "case": "declared",
       "declaration": "defaults",
       "expected": "accepted",
       "parameter": "value"
     },
     {
-      "call": "defaults(value='wrong')",
+      "call": "defaults('wrong')",
       "case": "wrong-type",
       "declaration": "defaults",
       "expected": "TypeError",
       "parameter": "value"
     },
     {
-      "call": "defaults(value=True)",
-      "case": "bool-for-int",
-      "declaration": "defaults",
-      "expected": "TypeError",
-      "parameter": "value"
-    },
-    {
-      "call": "defaults(value=9007199254740993)",
-      "case": "past-53-bits",
-      "declaration": "defaults",
-      "expected": "accepted",
-      "parameter": "value"
-    },
-    {
-      "call": "defaults(value=9223372036854775808)",
-      "case": "past-63-bits",
-      "declaration": "defaults",
-      "expected": "accepted",
-      "parameter": "value"
-    },
-    {
-      "call": "defaults(value=None)",
+      "call": "defaults(None)",
       "case": "none",
       "declaration": "defaults",
       "expected": "TypeError",
       "parameter": "value"
     },
     {
-      "call": "defaults(unexpected=1)",
+      "call": "defaults(True)",
+      "case": "bool-for-int",
+      "declaration": "defaults",
+      "expected": "accepted",
+      "parameter": "value"
+    },
+    {
+      "call": "defaults(-9007199254740992)",
+      "case": "integer--9007199254740992",
+      "declaration": "defaults",
+      "expected": "accepted",
+      "parameter": "value"
+    },
+    {
+      "call": "defaults(9007199254740992)",
+      "case": "integer-9007199254740992",
+      "declaration": "defaults",
+      "expected": "accepted",
+      "parameter": "value"
+    },
+    {
+      "call": "defaults(-9007199254740993)",
+      "case": "integer--9007199254740993",
+      "declaration": "defaults",
+      "expected": "TypeError",
+      "parameter": "value"
+    },
+    {
+      "call": "defaults(9007199254740993)",
+      "case": "integer-9007199254740993",
+      "declaration": "defaults",
+      "expected": "TypeError",
+      "parameter": "value"
+    },
+    {
+      "call": "defaults()",
+      "case": "default",
+      "declaration": "defaults",
+      "expected": "accepted",
+      "parameter": "value"
+    },
+    {
+      "call": "defaults(1, unexpected=1)",
       "case": "unexpected-keyword",
       "declaration": "defaults",
       "expected": "TypeError",
       "parameter": null
     },
     {
-      "call": "collect(first=1, flag=None)",
+      "call": "collect(1, flag=True)",
       "case": "declared",
       "declaration": "collect",
       "expected": "accepted",
       "parameter": "first"
     },
     {
-      "call": "collect(first='wrong', flag=None)",
+      "call": "collect('wrong', flag=True)",
       "case": "wrong-type",
       "declaration": "collect",
       "expected": "TypeError",
       "parameter": "first"
     },
     {
-      "call": "collect(first=True, flag=None)",
+      "call": "collect(None, flag=True)",
+      "case": "none",
+      "declaration": "collect",
+      "expected": "TypeError",
+      "parameter": "first"
+    },
+    {
+      "call": "collect(True, flag=True)",
       "case": "bool-for-int",
       "declaration": "collect",
-      "expected": "TypeError",
+      "expected": "accepted",
       "parameter": "first"
     },
     {
-      "call": "collect(first=9007199254740993, flag=None)",
-      "case": "past-53-bits",
+      "call": "collect(-9007199254740992, flag=True)",
+      "case": "integer--9007199254740992",
       "declaration": "collect",
       "expected": "accepted",
       "parameter": "first"
     },
     {
-      "call": "collect(first=9223372036854775808, flag=None)",
-      "case": "past-63-bits",
+      "call": "collect(9007199254740992, flag=True)",
+      "case": "integer-9007199254740992",
       "declaration": "collect",
       "expected": "accepted",
       "parameter": "first"
     },
     {
-      "call": "collect(first=None, flag=None)",
-      "case": "none",
+      "call": "collect(-9007199254740993, flag=True)",
+      "case": "integer--9007199254740993",
       "declaration": "collect",
       "expected": "TypeError",
       "parameter": "first"
     },
     {
-      "call": "collect(first=None, flag=True)",
-      "case": "declared",
-      "declaration": "collect",
-      "expected": "accepted",
-      "parameter": "flag"
-    },
-    {
-      "call": "collect(first=None, flag='wrong')",
-      "case": "wrong-type",
+      "call": "collect(9007199254740993, flag=True)",
+      "case": "integer-9007199254740993",
       "declaration": "collect",
       "expected": "TypeError",
-      "parameter": "flag"
+      "parameter": "first"
     },
     {
-      "call": "collect(first=None, flag=None)",
-      "case": "none",
-      "declaration": "collect",
-      "expected": "TypeError",
-      "parameter": "flag"
-    },
-    {
-      "call": "collect()",
+      "call": "collect(flag=True)",
       "case": "missing-required",
       "declaration": "collect",
       "expected": "TypeError",
       "parameter": "first"
     },
     {
-      "call": "collect(unexpected=1)",
-      "case": "unexpected-keyword",
+      "call": "collect(1, 1, flag=True)",
+      "case": "declared",
       "declaration": "collect",
-      "expected": "TypeError",
-      "parameter": null
+      "expected": "accepted",
+      "parameter": "items"
     },
     {
-      "call": "union(value=None)",
+      "call": "collect(1, 'wrong', flag=True)",
+      "case": "wrong-type",
+      "declaration": "collect",
+      "expected": "TypeError",
+      "parameter": "items"
+    },
+    {
+      "call": "collect(1, None, flag=True)",
+      "case": "none",
+      "declaration": "collect",
+      "expected": "TypeError",
+      "parameter": "items"
+    },
+    {
+      "call": "collect(1, True, flag=True)",
+      "case": "bool-for-int",
+      "declaration": "collect",
+      "expected": "accepted",
+      "parameter": "items"
+    },
+    {
+      "call": "collect(1, -9007199254740992, flag=True)",
+      "case": "integer--9007199254740992",
+      "declaration": "collect",
+      "expected": "accepted",
+      "parameter": "items"
+    },
+    {
+      "call": "collect(1, 9007199254740992, flag=True)",
+      "case": "integer-9007199254740992",
+      "declaration": "collect",
+      "expected": "accepted",
+      "parameter": "items"
+    },
+    {
+      "call": "collect(1, -9007199254740993, flag=True)",
+      "case": "integer--9007199254740993",
+      "declaration": "collect",
+      "expected": "TypeError",
+      "parameter": "items"
+    },
+    {
+      "call": "collect(1, 9007199254740993, flag=True)",
+      "case": "integer-9007199254740993",
+      "declaration": "collect",
+      "expected": "TypeError",
+      "parameter": "items"
+    },
+    {
+      "call": "collect(1, flag=True)",
+      "case": "declared",
+      "declaration": "collect",
+      "expected": "accepted",
+      "parameter": "flag"
+    },
+    {
+      "call": "collect(1, flag=1)",
+      "case": "wrong-type",
+      "declaration": "collect",
+      "expected": "TypeError",
+      "parameter": "flag"
+    },
+    {
+      "call": "collect(1, flag=None)",
+      "case": "none",
+      "declaration": "collect",
+      "expected": "TypeError",
+      "parameter": "flag"
+    },
+    {
+      "call": "collect(1)",
+      "case": "missing-required",
+      "declaration": "collect",
+      "expected": "TypeError",
+      "parameter": "flag"
+    },
+    {
+      "call": "collect(1, flag=True, unexpected=1)",
+      "case": "declared",
+      "declaration": "collect",
+      "expected": "accepted",
+      "parameter": "options"
+    },
+    {
+      "call": "collect(1, flag=True, unexpected='wrong')",
+      "case": "wrong-type",
+      "declaration": "collect",
+      "expected": "TypeError",
+      "parameter": "options"
+    },
+    {
+      "call": "collect(1, flag=True, unexpected=None)",
+      "case": "none",
+      "declaration": "collect",
+      "expected": "TypeError",
+      "parameter": "options"
+    },
+    {
+      "call": "collect(1, flag=True, unexpected=True)",
+      "case": "bool-for-int",
+      "declaration": "collect",
+      "expected": "accepted",
+      "parameter": "options"
+    },
+    {
+      "call": "collect(1, flag=True, unexpected=-9007199254740992)",
+      "case": "integer--9007199254740992",
+      "declaration": "collect",
+      "expected": "accepted",
+      "parameter": "options"
+    },
+    {
+      "call": "collect(1, flag=True, unexpected=9007199254740992)",
+      "case": "integer-9007199254740992",
+      "declaration": "collect",
+      "expected": "accepted",
+      "parameter": "options"
+    },
+    {
+      "call": "collect(1, flag=True, unexpected=-9007199254740993)",
+      "case": "integer--9007199254740993",
+      "declaration": "collect",
+      "expected": "TypeError",
+      "parameter": "options"
+    },
+    {
+      "call": "collect(1, flag=True, unexpected=9007199254740993)",
+      "case": "integer-9007199254740993",
+      "declaration": "collect",
+      "expected": "TypeError",
+      "parameter": "options"
+    },
+    {
+      "call": "union(value=1)",
       "case": "declared",
       "declaration": "union",
       "expected": "accepted",
       "parameter": "value"
     },
     {
-      "call": "union(value='wrong')",
+      "call": "union(value=[])",
       "case": "wrong-type",
       "declaration": "union",
       "expected": "TypeError",
@@ -254,7 +436,7 @@
       "parameter": "value"
     },
     {
-      "call": "union(unexpected=1)",
+      "call": "union(value=1, unexpected=1)",
       "case": "unexpected-keyword",
       "declaration": "union",
       "expected": "TypeError",
@@ -278,18 +460,18 @@
       "call": "omitted(value=None)",
       "case": "none",
       "declaration": "omitted",
-      "expected": "TypeError",
+      "expected": "accepted",
       "parameter": "value"
     },
     {
       "call": "omitted()",
-      "case": "missing-required",
+      "case": "default",
       "declaration": "omitted",
-      "expected": "TypeError",
+      "expected": "accepted",
       "parameter": "value"
     },
     {
-      "call": "omitted(unexpected=1)",
+      "call": "omitted(value=None, unexpected=1)",
       "case": "unexpected-keyword",
       "declaration": "omitted",
       "expected": "TypeError",
