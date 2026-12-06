@@ -13,9 +13,16 @@ from construction_probe import verify_construction
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[2]
 RUNTIME = Path(os.environ.get('DART_MONTY2_PATH', ROOT.parents[3] / 'dart_monty2')).expanduser().resolve()
-if not shutil.which('dart') or not (RUNTIME / 'packages/dart_monty/pubspec.yaml').is_file():
-    print('SKIP: runtime consumer requires dart and dart_monty2')
-    raise SystemExit(1 if os.environ.get('MONTY_ANALYSIS_REQUIRE_RUNTIME') == '1' else 0)
+def unavailable(message):
+    required = os.environ.get('MONTY_ANALYSIS_REQUIRE_RUNTIME') == '1'
+    print(('FAIL: ' if required else 'SKIP: ') + message)
+    raise SystemExit(1 if required else 0)
+
+
+if not shutil.which('dart'):
+    unavailable('runtime consumer requires dart on PATH')
+if not (RUNTIME / 'packages/dart_monty/pubspec.yaml').is_file():
+    unavailable('runtime consumer requires dart_monty2; set DART_MONTY2_PATH to its checkout')
 
 
 worker_env = dict(os.environ)

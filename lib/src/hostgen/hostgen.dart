@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
+
+import '../package_asset.dart';
+import '../workspace_io.dart';
 
 import 'manifest.dart';
 
@@ -11,9 +13,7 @@ import 'package:crypto/crypto.dart';
 import 'package:yaml/yaml.dart';
 
 String digest(String path) => sha256
-    .convert(
-      utf8.encode(File(path).readAsStringSync().replaceAll('\r\n', '\n')),
-    )
+    .convert(utf8.encode(readWorkspaceFile(path).replaceAll('\r\n', '\n')))
     .toString();
 Object? plain(Object? value) => switch (value) {
   final YamlMap map => {
@@ -64,14 +64,14 @@ final class _Aliases extends RecursiveAstVisitor<void> {
 Map<String, String> aliasesFrom(String path, String module) {
   final visitor = _Aliases(module);
   parseString(
-    content: File(path).readAsStringSync(),
+    content: readWorkspaceFile(path),
     path: path,
   ).unit.accept(visitor);
   return visitor.values;
 }
 
 int sourceLineOf(SimpleStringLiteral literal, String path) {
-  final source = File(path).readAsStringSync();
+  final source = readWorkspaceFile(path);
   var line = source.substring(0, literal.offset).split('\n').length - 1;
   final text = source
       .substring(literal.offset, literal.end)
@@ -87,7 +87,7 @@ int sourceLineOf(SimpleStringLiteral literal, String path) {
 }
 
 int sourceColumnOf(SimpleStringLiteral literal, String path) {
-  final source = File(path).readAsStringSync();
+  final source = readWorkspaceFile(path);
   final text = source
       .substring(literal.offset, literal.end)
       .replaceAll('\r\n', '\n');
@@ -101,7 +101,7 @@ int sourceColumnOf(SimpleStringLiteral literal, String path) {
 }
 
 String dartLocation(String path, int offset) {
-  final prefix = File(path).readAsStringSync().substring(0, offset);
+  final prefix = readWorkspaceFile(path).substring(0, offset);
   return '$path:${prefix.split('\n').length}:${offset - prefix.lastIndexOf('\n')}';
 }
 
@@ -111,54 +111,48 @@ String artifactPath(Map<String, Object?> job, String suffix) {
 }
 
 Future<void> main(List<String> arguments) async {
-  final manifest = File('hostgen.manifest.json');
-  final asset = await Isolate.resolvePackageUri(
-    Uri.parse('package:monty_analysis/src/hostgen/emit.py'),
-  );
-  if (asset == null) throw StateError('Missing installed hostgen assets');
-  final emitter = File.fromUri(asset);
-  final toolInputs = <String, String>{
-    '@monty_analysis/emit.py': emitter.path,
-    '@monty_analysis/hostgen.dart': File.fromUri(asset.resolve('hostgen.dart'))
-        .path,
-    '@monty_analysis/manifest.dart': File.fromUri(
-      asset.resolve('manifest.dart'),
-    ).path,
-    '@monty_analysis/pubspec.yaml': File.fromUri(
-      asset.resolve('../../../pubspec.yaml'),
-    ).path,
-    '@monty_analysis/bin/hostgen.dart': File.fromUri(
-      asset.resolve('../../../bin/hostgen.dart'),
-    ).path,
+  final emitter = await packageAssetFile('lib/src/hostgen/emit.py');
+  final toolInputs = {
+    '@monty_analysis/emit.py': emitter,
+    '@monty_analysis/hostgen.dart': await packageAssetFile(
+      'lib/src/hostgen/hostgen.dart',
+    ),
+    '@monty_analysis/manifest.dart': await packageAssetFile(
+      'lib/src/hostgen/manifest.dart',
+    ),
+    '@monty_analysis/package_asset.dart': await packageAssetFile(
+      'lib/src/package_asset.dart',
+    ),
+    '@monty_analysis/workspace_io.dart': await packageAssetFile(
+      'lib/src/workspace_io.dart',
+    ),
+    '@monty_analysis/pubspec.yaml': await packageAssetFile('pubspec.yaml'),
+    '@monty_analysis/bin/hostgen.dart': await packageAssetFile(
+      'bin/hostgen.dart',
+    ),
   };
   const optionalInputs = {'pubspec.lock', 'lib/host_authoring.dart'};
   final inputs = <String>{'pubspec.yaml', ...optionalInputs};
   final owners = <String>[];
-  for (final directory in ['bin', 'lib']) {
-    if (!Directory(directory).existsSync()) continue;
-    for (final file in Directory(
-      directory,
-    ).listSync(recursive: true).whereType<File>()) {
-      if (!file.path.endsWith('.dart') || file.path.endsWith('.g.dart'))
-        continue;
-      final source = file.readAsStringSync();
-      if (source.contains('@PythonStubs'))
-        owners.add(file.path.replaceAll(r'\', '/'));
-    }
+  for (final path in workspaceDartFiles(['bin', 'lib'])) {
+    if (readWorkspaceFile(path).contains('@PythonStubs')) owners.add(path);
   }
   owners.sort();
   if (arguments.contains('--check')) {
-    if (!manifest.existsSync()) {
+    if (!workspaceFileExists('hostgen.manifest.json')) {
       stderr.writeln('STALE missing hostgen manifest');
       exitCode = 1;
       return;
     }
     final stale = staleManifest(
-      manifest.readAsStringSync(),
+      readWorkspaceFile('hostgen.manifest.json'),
       owners: owners,
       read: (path) {
-        final file = File(toolInputs[path] ?? path);
-        return file.existsSync() ? file.readAsStringSync() : null;
+        final toolFile = toolInputs[path];
+        if (toolFile != null) {
+          return toolFile.readAsStringSync();
+        }
+        return workspaceFileExists(path) ? readWorkspaceFile(path) : null;
       },
     );
     for (final path in stale) stderr.writeln('STALE $path');
@@ -168,7 +162,7 @@ Future<void> main(List<String> arguments) async {
     return;
   }
   final document = loadYaml(
-    File('pubspec.yaml').readAsStringSync(),
+    readWorkspaceFile('pubspec.yaml'),
     sourceUrl: Uri.parse('pubspec.yaml'),
   );
   final config = plain(document);
@@ -199,10 +193,7 @@ Future<void> main(List<String> arguments) async {
   final jobs = <Map<String, Object?>>[];
   for (final path in owners) {
     inputs.add(path);
-    final unit = parseString(
-      content: File(path).readAsStringSync(),
-      path: path,
-    ).unit;
+    final unit = parseString(content: readWorkspaceFile(path), path: path).unit;
     for (final declaration in unit.declarations) {
       for (final annotation in declaration.metadata.where(
         (a) =>
@@ -269,7 +260,7 @@ Future<void> main(List<String> arguments) async {
         };
         if (stub != null) {
           inputs.add(stub);
-          source = File(stub).readAsStringSync();
+          source = readWorkspaceFile(stub);
         }
         if (source == null)
           throw FormatException(
@@ -314,7 +305,7 @@ Future<void> main(List<String> arguments) async {
           _ => '',
         },
         'name': entry.key,
-        'source': File(stub).readAsStringSync(),
+        'source': readWorkspaceFile(stub),
         'source_path': stub,
         'aliases': {
           ...switch (options['aliases']) {
@@ -336,14 +327,21 @@ Future<void> main(List<String> arguments) async {
   }
   final hashes = {
     for (final path in inputs.toList()..sort())
-      path: optionalInputs.contains(path) && !File(path).existsSync()
+      path: optionalInputs.contains(path) && !workspaceFileExists(path)
           ? null
           : digest(path),
-    for (final entry in toolInputs.entries) entry.key: digest(entry.value),
+    for (final entry in toolInputs.entries)
+      entry.key: sha256
+          .convert(
+            utf8.encode(
+              entry.value.readAsStringSync().replaceAll('\r\n', '\n'),
+            ),
+          )
+          .toString(),
   };
   final process = await Process.start(
     Platform.environment['HOSTGEN_PYTHON'] ?? 'python3',
-    [emitter.path],
+    ['-c', emitter.readAsStringSync()],
   );
   process.stdin.write(jsonEncode({'jobs': jobs, 'hashes': hashes}));
   await process.stdin.close();
@@ -365,12 +363,13 @@ Future<void> main(List<String> arguments) async {
     for (final job in jobs)
       '${job['library']}'.replaceFirst(RegExp(r'\.dart$'), '.g.dart'),
   };
-  manifest.writeAsStringSync(
+  writeWorkspaceFile(
+    'hostgen.manifest.json',
     '${const JsonEncoder.withIndent('  ').convert({
       'schema': 2,
       'owners': owners,
       'declaredNames': (jobs.expand((job) {
-        final artifact = jsonDecode(File(artifactPath(job, 'declarations.json')).readAsStringSync());
+        final artifact = jsonDecode(readWorkspaceFile(artifactPath(job, 'declarations.json')));
         if (artifact case {'declarations': final List<Object?> declarations}) {
           return declarations.whereType<Map<String, Object?>>().map((d) => '${d['name']}');
         }

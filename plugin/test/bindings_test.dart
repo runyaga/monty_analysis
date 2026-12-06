@@ -10,7 +10,17 @@ import 'package:test/test.dart';
 class BindingsFixture extends AnalysisRuleTest {
   @override
   void setUp() {
-    rule = MontyBindings(Uri.parse('file:///tool/lib/src/hostgen/'));
+    rule = MontyBindings({
+      for (final entry in {
+        '@monty_analysis/emit.py': '/tool/lib/src/hostgen/emit.py',
+        '@monty_analysis/hostgen.dart': '/tool/lib/src/hostgen/hostgen.dart',
+        '@monty_analysis/manifest.dart': '/tool/lib/src/hostgen/manifest.dart',
+        '@monty_analysis/pubspec.yaml': '/tool/pubspec.yaml',
+        '@monty_analysis/bin/hostgen.dart': '/tool/bin/hostgen.dart',
+      }.entries)
+        entry.key: () =>
+            resourceProvider.getFile(entry.value).readAsStringSync(),
+    });
     newPackage('dart_monty').addFile('lib/dart_monty.dart', '''
 class ExternalFunction {
   ExternalFunction(String name, int Function() callback);
@@ -188,6 +198,21 @@ void main() {
           await fixture.expectStale(source, inline, '@monty_analysis/');
         });
       }
+      test('unknown packaged input reports stale bindings', () async {
+        final source = fixture.prepare(inline);
+        final path = '${fixture.testPackageRootPath}/hostgen.manifest.json';
+        final saved = jsonDecode(
+          fixture.getFile(path).readAsStringSync(),
+        ) as Map<String, dynamic>;
+        (saved['inputs'] as Map<String, dynamic>)['@monty_analysis/unknown'] =
+            sourceHash('missing');
+        fixture.newFile(path, jsonEncode(saved));
+        await fixture.expectStale(
+          source,
+          inline,
+          'inputs @monty_analysis/unknown',
+        );
+      });
       test('missing agreement artifact', () async {
         final source = fixture.prepare(inline);
         fixture.deleteFile(

@@ -833,6 +833,353 @@ Acceptance output tails, all exit 0:
 
 One native checker test skips because its generated native asset is absent.
 
+## 2026-12-05 Packaging boundary and CI
+
+Owner decisions: MIT license, version 0.160.0, and public repository `runyaga/monty_analysis`.
+The plugin analyzer constraint is `>=14.3.0 <15.0.0`.
+`analysis_server_plugin` pins analyzer exactly, so the plugin follows its pin within that range.
+The default plugin registers binding checks. Both package archives exclude the deferred native literal checker.
+The package gate checks Dart imports, package asset URIs, and relative asset resolutions against archive contents.
+Hostgen accepts scalar modules without a supplement. Its CLI regression checks generation and freshness.
+
+`tool/check_packages.dart --local-hosted` serves the staged tool archive through a temporary local hosted server.
+The staged plugin resolves hosted dependencies through `PUB_HOSTED_URL` and an isolated cache.
+The server proxies other package metadata to pub.dev. Its temporary archive and cache are removed after validation.
+Worktree validation retains the normal hosted environment and warning checks.
+
+CI runs root and plugin analysis and tests, Python tests, runtime consumers, and package checks.
+The workflow accepts package exit 69 while the hosted tool remains unpublished. Other failures stop CI.
+The SDK pin is 3.14.0, matching pubspec.yaml.
+`runyaga/dart_monty2` is private. Its sibling checkout requires the `DART_MONTY2_TOKEN` secret.
+CI sets `MONTY_ANALYSIS_REQUIRE_RUNTIME=1`, so missing runtime prerequisites fail instead of skip.
+
+Validation tails:
+
+- Root `dart analyze --fatal-infos`: `No issues found!`.
+- Plugin `dart analyze --fatal-infos`: `No issues found!`.
+- Root `dart test`: `+16 ~1: All tests passed!`. The deferred native checker test skips without native assets.
+- Plugin `dart test`: `+36: All tests passed!`.
+- Required-runtime Python unittest discovery: `Ran 70 tests`, `OK`.
+- Required standalone runtime consumer: `PASS: analyzer rejects generated sync callback returning Future<HostOptional<int>> (class)`.
+- Worktree package check: exit 65. Pub reports the modified hostgen file as a dirty-tree warning.
+- Copied-tree package check: exit 69, `BLOCKED_ON_PUBLISH: publish monty_analysis before the plugin.`
+- Copied-tree local rehearsal: exit 0. Both hosted dry runs report zero warnings. The plugin fetches the staged archive.
+- Workflow YAML parses. Its push and pull_request triggers and SDK pin pass the local assertions.
+
+No staging, commit, publication, tag, or emitter edit occurs in this task.
+
+## 2026-12-05 Packaging and CI reference fixes
+
+The archive checker validates complete directive URIs and rejects interpolation.
+Directives require exact file matches. Directory entries cannot satisfy imports.
+Constant strings and prefixed identifiers resolve before asset validation.
+Unknown, mutable, and parameter-dependent asset expressions fail validation.
+The plugin names its five supported tool assets and treats unknown tool inputs as stale.
+The CI wrapper accepts exit 69 only with BLOCKED_ON_PUBLISH on stdout, no FAILED marker, and empty stderr.
+
+The local hosted rehearsal serves both package archives through an isolated cache.
+Its consumer depends on the downloaded plugin and enables that plugin during analysis.
+The analyzer state stays inside the temporary rehearsal directory.
+The README states the limits of local rehearsal and distinguishes pub.dev resolution.
+Regressions cover complete directives, constants, prefixed identifiers, directories, CI statuses, and an incompatible downloaded plugin.
+The hosted-consumer regression proxies public dependencies to pub.dev and requires network access.
+
+Validation commands use `dart --suppress-analytics` because the sandbox blocks telemetry writes in the home directory.
+Output tails:
+
+- Root `dart analyze --fatal-infos`: exit 0, `No issues found!`.
+- Plugin `dart analyze --fatal-infos`: exit 0, `No issues found!`.
+- Root `dart test`: exit 0, `+21 ~1: All tests passed!`.
+- Plugin `dart test`: exit 0, `+38: All tests passed!`.
+- `python3 -m unittest discover -s test -p 'test*.py'`: exit 0, `Ran 70 tests in 40.021s`, `OK`.
+- Worktree `dart run tool/check_packages.dart`: exit 65, `FAILED: package validation requires exit 0 and zero warnings.`
+- Worktree `dart run tool/check_packages.dart --local-hosted`: exit 65, the same failure tail.
+- Both worktree package checks report the modified README.md as one dirty-tree warning.
+- Copied-tree package check without Git metadata: exit 69, `BLOCKED_ON_PUBLISH: publish monty_analysis before the plugin.`
+- Copied-tree local hosted check: exit 0, `PASSED: both packages pass every dry run with zero warnings.`
+- Both local rehearsals: `Hosted plugin consumer analyze exit 0`, `No issues found!`.
+- Both local rehearsals serve one staged archive download for each package.
+- `bash -n tool/check_packages_ci.sh` and `git diff --check`: exit 0, no output.
+
+The deferred native checker test skips because its native asset is absent.
+No staging, commit, rebase, publication, or emitter edit occurs in this task.
+
+## 2026-12-05 Literal archive asset policy
+
+The archive checker requires string literal arguments for asset and path references.
+Adjacent literals pass. Constants, interpolation, switches, and other expressions fail with file, line, and expression diagnostics.
+Constant evaluation and shadow tracking are absent. Import and export checks retain exact archive file validation.
+Relative archive references require inline literal URI roots, including installed package resolution.
+Conservative asset provenance rejects unknown calls on asset values and aliases.
+The plugin receives a fixed asset map. The host generator names each package asset with literal URI syntax.
+Consumer file paths use explicit file URIs.
+Regressions cover uninitialized local shadows, unchecked resolveUri calls, unknown URI producers, aliases, cascades, and path constructors.
+
+Acceptance commands run from a copy without Git metadata or build caches.
+The copy uses the plugin's local dependency override for analysis and tests.
+Hosted dry runs use the staged archives without that override.
+Commands use `dart --suppress-analytics` to avoid home-directory telemetry writes.
+Output tails:
+
+- Root `dart analyze --fatal-infos`: exit 0, `No issues found!`.
+- Plugin `dart analyze --fatal-infos`: exit 0, `No issues found!`.
+- Root `dart test`: exit 0, `+25 ~1: All tests passed!`.
+- Plugin `dart test`: exit 0, `+38: All tests passed!`.
+- `dart run tool/check_packages.dart`: exit 69, `BLOCKED_ON_PUBLISH: publish monty_analysis before the plugin.`
+- Both archive scans pass. Both worktree dry runs and the root hosted dry run report zero warnings.
+- Worktree `python3 -m unittest discover -s test -p 'test*.py'`: exit 0, `Ran 84 tests`, `OK`.
+
+The deferred native checker test skips because its native asset is absent.
+The hosted plugin dry run requires monty_analysis on pub.dev.
+
+## 2026-12-05: Literal package asset helper
+
+Published package assets use `packageAssetFile` and `packageAssetDirectory` from `lib/src/package_asset.dart`.
+Each asset call requires one string literal relative to the installed package lib directory.
+The archive checker requires an exact file or a directory with archived children.
+Direct file constructors, directory constructors, URI resolution, package resolution, and script access fail outside the helper.
+Tear-offs fail with file and line diagnostics. Expression evaluation and asset provenance tracking are absent.
+The helper also contains consumer workspace file operations. Hostgen and the plugin hash the helper as a tool input.
+Regressions cover renamed tear-offs, directory reads, computed arguments, missing files, wrong entry types, and direct package resolution.
+Hostgen CLI fixtures cover helper identity changes and compiled invocation.
+
+Acceptance commands run from a copy without Git metadata, dependency caches, or build outputs.
+The plugin uses its local dependency override for analysis and tests.
+Hosted dry runs use staged package files without that override.
+Commands use `dart --suppress-analytics`.
+Output tails:
+
+- Root `dart analyze --fatal-infos`: exit 0, `No issues found!`.
+- Plugin `dart analyze --fatal-infos`: exit 0, `No issues found!`.
+- Root `dart test --reporter expanded`: exit 0, `00:23 +23 ~1: All tests passed!`.
+- Plugin `dart test --reporter expanded`: exit 0, `00:01 +38: All tests passed!`.
+- `dart run tool/check_packages.dart`: exit 69, `BLOCKED_ON_PUBLISH: publish monty_analysis before the plugin.`
+- Both archive scans pass. Both worktree dry runs and the root hosted dry run report zero warnings.
+- `python3 -m unittest discover -s test -p 'test*.py'`: exit 0, `Ran 84 tests`, `OK (skipped=1)`.
+
+The native checker Dart test skips because its asset is absent.
+The hosted plugin dry run requires monty_analysis on pub.dev.
+
+## 2026-12-06: Package asset contents without filesystem handles
+
+`packageAssetFile` returns an opaque `PackageAsset` with file contents and no path, URI, or parent getter.
+`packageAssetDirectory` is absent. Workspace file operations live in `lib/src/workspace_io.dart`.
+Hostgen passes emitter contents to Python with `-c`. The emitter file stays unchanged.
+Hostgen and the plugin hash workspace I/O as a tool input.
+The archive checker rejects directory helpers, asset handle access, and asset-derived workspace paths or URI constructor arguments.
+Regressions cover both directory counterexamples, asset-file parents, aliases, casts, cascades, and URI constructors.
+A Dart analyzer fixture checks the opaque type's missing getters and workspace argument rejection.
+
+Acceptance commands run from a copy without Git metadata, dependency caches, or build outputs.
+The plugin uses its local dependency override for analysis and tests.
+Hosted dry runs use staged package files without that override.
+Commands use `dart --suppress-analytics`.
+Output tails:
+
+- Root `dart analyze --fatal-infos`: exit 0, `No issues found!`.
+- Plugin `dart analyze --fatal-infos`: exit 0, `No issues found!`.
+- Root `dart test --reporter expanded`: exit 0, `00:23 +26 ~1: All tests passed!`.
+- Plugin `dart test --reporter expanded`: exit 0, `00:01 +38: All tests passed!`.
+- `dart run tool/check_packages.dart`: exit 69, `BLOCKED_ON_PUBLISH: publish monty_analysis before the plugin.`
+- Both archive scans pass. Both worktree dry runs and the root hosted dry run report zero warnings.
+- Clean-copy `python3 -m unittest discover -s test -p 'test*.py'`: exit 0, `Ran 84 tests`, `OK (skipped=1)`.
+
+The native checker Dart test skips because its asset is absent.
+The clean-copy Python runtime-consumer test skips because its external runtime checkout is absent.
+The worktree Python suite reports one runtime-consumer failure from the local `dart_monty2` checkout: `InvalidHostDeclaration(unions.Token)`.
+The hosted plugin dry run requires monty_analysis on pub.dev.
+
+## 2026-12-06: Archive directive validation
+
+The archive checker accepts SDK URIs, archived package files, declared hosted dependencies, and relative archive files.
+Every other URI scheme fails. Relative paths stay inside their package archive.
+Import, export, part, and part-of URIs require validation, including every conditional alternative.
+Library declarations and named part-of declarations require no URI check. Unrecognized directives fail.
+Regressions cover file URIs, missing part-of targets, missing conditional alternatives, undeclared dependencies, and valid directive forms.
+
+Acceptance commands run from a copy without Git metadata, dependency caches, or build outputs.
+The plugin uses its local dependency override for analysis and tests.
+Hosted dry runs use staged package files without that override.
+Commands use `dart --suppress-analytics`.
+Output tails:
+
+- Root `dart analyze --fatal-infos`: exit 0, `No issues found!`.
+- Plugin `dart analyze --fatal-infos`: exit 0, `No issues found!`.
+- Root `dart test --reporter expanded`: exit 0, `00:21 +29 ~1: All tests passed!`.
+- Plugin `dart test --reporter expanded`: exit 0, `00:00 +38: All tests passed!`.
+- `dart run tool/check_packages.dart`: exit 69, `BLOCKED_ON_PUBLISH: publish monty_analysis before the plugin.`
+- Both archive scans pass. Both worktree dry runs and the root hosted dry run report zero warnings.
+- `python3 -m unittest discover -s test -p 'test*.py'`: exit 0, `Ran 84 tests`, `OK (skipped=1)`.
+
+The native checker Dart test skips because its asset is absent.
+The Python runtime-consumer test skips because its external runtime checkout is absent.
+The hosted plugin dry run requires monty_analysis on pub.dev.
+
+## 2026-12-06: Literal asset paths and resolved hosted files
+
+The asset helper and archive checker share `isValidPackageAssetPath` in `lib/src/package_asset.dart`.
+Asset paths name files from the package root.
+Hostgen and the plugin use root-relative paths for source files, the pubspec, and the executable.
+The validator rejects percent signs, backslashes, dot segments, empty segments, absolute paths, and URI transformations.
+The checker requires hosted directive targets to exist in the staged package configuration.
+Staged `dart pub get` resolves dependency files for both package modes.
+Default resolution uses a temporary override for the staged root package.
+The override disappears before hosted publication checks.
+Local hosted archives contain package files before dependency resolution creates caches.
+Regressions cover encoded separators, traversal, backslashes, missing hosted files, directory targets, and package configuration roots.
+
+Acceptance commands run from a copy without Git metadata, dependency caches, or build outputs.
+The copy includes tracked native sources and the native asset manifest.
+The plugin uses its local dependency override for analysis and tests.
+Commands use `dart --suppress-analytics`.
+Output tails:
+
+- Root `dart analyze --fatal-infos`: exit 0, `No issues found!`.
+- Plugin `dart analyze --fatal-infos`: exit 0, `No issues found!`.
+- Root `dart test --reporter expanded`: exit 0, `00:26 +32 ~1: All tests passed!`.
+- Plugin `dart test --reporter expanded`: exit 0, `00:01 +38: All tests passed!`.
+- `dart run tool/check_packages.dart`: exit 69, `BLOCKED_ON_PUBLISH: publish monty_analysis before the plugin.`
+- Both archive scans pass. Both worktree dry runs and the root hosted dry run report zero warnings.
+- `dart run tool/check_packages.dart --local-hosted`: exit 0, `PASSED: both packages pass every dry run with zero warnings.`
+- The hosted consumer reports `No issues found!`. The server serves both package archives.
+- `python3 -m unittest discover -s test -p 'test*.py'`: exit 0, `Ran 84 tests`, `OK (skipped=1)`.
+
+The native checker Dart test skips because its binary asset is absent.
+The Python runtime-consumer test skips because its external runtime checkout is absent.
+The default hosted plugin dry run requires monty_analysis on pub.dev.
+
+
+## 2026-12-06: Archive toolchain checks
+
+The default package check creates pub archives and extracts each archive into a clean directory.
+An isolated consumer fetches each archive through the local hosted server with `dart pub get`.
+Public library imports require `dart analyze --fatal-infos`.
+A generated entrypoint imports every library under `lib/`, including `src/`.
+The checker compiles that entrypoint to kernel and runs it to load every literal `packageAssetFile` path.
+Every toolchain failure fails the check. CI invokes the default check.
+The static pre-check rejects percent signs in directive URIs.
+SDK directive names come from the running SDK's `lib/libraries.json`.
+Both round 7 fixtures fail kernel compilation with the static pre-check disabled.
+Asset regressions cover successful reads and missing files through the real helper.
+`--local-hosted` also selects the local server for hosted publication dry runs.
+README describes the default checks and the publication option.
+
+Acceptance commands run from a fresh copy without Git metadata, dependency caches, or build outputs.
+The plugin uses its local dependency override for analysis and tests.
+Commands use `dart --suppress-analytics`.
+Output tails:
+
+- Root `dart analyze --fatal-infos`: exit 0, `No issues found!`.
+- Root `dart test --reporter expanded`: exit 0, `00:27 +36 ~1: All tests passed!`.
+- Plugin `dart analyze --fatal-infos`: exit 0, `No issues found!`.
+- Plugin `dart test --reporter expanded`: exit 0, `00:00 +38: All tests passed!`.
+- `dart run tool/check_packages.dart`: exit 69, `BLOCKED_ON_PUBLISH: publish monty_analysis before the plugin.`
+- Root archive toolchain: `PASSED (4 libraries, 7 assets)`.
+- Plugin archive toolchain: `PASSED (2 libraries, 7 assets)`.
+- Hosted plugin consumer: exit 0, `No issues found!`.
+- `python3 -m unittest discover -s test -p 'test*.py'`: exit 0, `Ran 84 tests`, `OK (skipped=1)`.
+- Dart formatting, shell syntax, and `git diff --check`: exit 0.
+
+The full package check takes 29.7 seconds. The earlier successful run takes 50.5 seconds.
+Both runs use isolated hosted caches. Network and analyzer startup affect elapsed time.
+The native checker Dart test skips because its binary asset is absent.
+The Python runtime-consumer test skips because its external runtime checkout is absent.
+Only the pub.dev plugin dry run reports `BLOCKED_ON_PUBLISH`.
+Both local archive checks pass. The hosted plugin dry run requires monty_analysis on pub.dev.
+
+## 2026-12-06: Archive check failures in Git checkouts
+
+The archive command sets the same Git ceiling as the worktree publication dry run.
+The parent publish exclusion removes plugin files when archive creation can traverse the parent Git repository.
+A direct probe produces a 29-byte empty archive without the ceiling and a 4336-byte archive with it.
+The checker resolves missing package configurations with `dart pub get` before reading them.
+Resolution failures name the package directory and the command to run.
+Expected state, filesystem, and process failures print `FAILED` and return 65.
+Every run keeps its logs in a unique `monty-package-reports-` directory.
+Each package has separate worktree and hosted logs.
+Staging, extraction, and local server paths already belong to unique temporary directories.
+No prior decision found for these failures.
+
+Both failures reproduce at commit 46c754a before edits.
+Commands use `dart --suppress-analytics` because the sandbox blocks the default telemetry write.
+
+- Clean worktree: `dart --suppress-analytics run tool/check_packages.dart`, exit 255.
+  Tail: `monty_analysis_plugin worktree: PASSED (zero warnings).`, then `Bad state: monty_analysis_plugin archive lacks pubspec.yaml`.
+- Fresh clone under `$TMPDIR`, after root `dart --suppress-analytics pub get` only: checker exit 255.
+  Tail: `monty_analysis hosted: PASSED (zero warnings).`, then `PathNotFoundException` for `plugin/.dart_tool/package_config.json`.
+
+Both fixed runs use `dart --suppress-analytics run tool/check_packages.dart` and return 69.
+The fresh clone contains the uncommitted patch and receives only root `dart pub get` before the checker.
+Both runs report these completion lines:
+
+```text
+monty_analysis archive toolchain PASSED (4 libraries, 7 assets).
+monty_analysis_plugin archive toolchain PASSED (2 libraries, 7 assets).
+Hosted plugin consumer analyze exit 0
+Analyzing consumer...
+No issues found!
+Hosted plugin consumer: PASSED (zero warnings).
+Local hosted rehearsal served 2 monty_analysis archive download(s).
+Local hosted rehearsal served 2 monty_analysis_plugin archive download(s).
+BLOCKED_ON_PUBLISH: publish monty_analysis before the plugin.
+```
+
+Regression tests cover parent publish exclusions, missing configurations, and failed resolution diagnostics.
+The package-check test file passes 30 tests in 20 seconds.
+`dart --suppress-analytics analyze --fatal-infos` returns 0 with `No issues found!`.
+`dart --suppress-analytics test --reporter expanded` returns 0 with `00:30 +39 ~1: All tests passed!`.
+`python3 -m unittest discover -s test -p 'test*.py'` runs 84 tests and returns 1.
+The runtime consumer fails with `InvalidHostDeclaration(unions.Token): Unsupported annotation: unions.Token` against the external dart_monty2 checkout.
+The unmodified fresh clone's Python suite returns 0 with 84 tests and one skip because its default runtime checkout is absent.
+`git diff --check` returns 0.
+No files are staged or committed.
+
+## 2026-12-06: Codex review round 8 archive checks
+
+The archive checker analyzes each installed package's complete `lib/` directory with `--fatal-infos`.
+The installed package uses the consumer's resolved package map with absolute root URIs.
+The compiler imports every library and the runtime loads each literal asset.
+A regression archive contains an unused public-library import with severity `info` and fails analysis.
+Encoded directive coverage reaches the compiler through a used import.
+Unknown SDK directives fail installed-library analysis without the static precheck.
+
+The checker refreshes root and plugin package configurations with `dart pub get` on every run.
+Missing runtime dependencies and unregistered archives report the missing package name.
+Regression tests cover stale configurations after pubspec and lockfile changes.
+
+The entrypoint catches startup, configuration, process, filesystem, and cleanup failures.
+Local server request, response-close, and stream errors remain within the failure boundary.
+Exit codes are 0 for success, 64 for usage, 65 for failures, and 69 for blocked publication.
+Startup tests cover denied localhost binds, filesystem errors, malformed configuration errors, and type errors.
+
+Commands use `dart --suppress-analytics` because the sandbox blocks the default telemetry write.
+
+| Command | Exit | Tail |
+| --- | --- | --- |
+| Root `dart analyze --fatal-infos` | 0 | `No issues found!` |
+| Root `dart test --reporter expanded` | 0 | `00:26 +44 ~1: All tests passed!` |
+| Plugin `dart analyze --fatal-infos` | 0 | `No issues found!` |
+| Plugin `dart test --reporter expanded` | 0 | `00:01 +38: All tests passed!` |
+| Worktree `dart run tool/check_packages.dart` | 69 | `BLOCKED_ON_PUBLISH: publish monty_analysis before the plugin.` |
+| Fresh clone `dart run tool/check_packages.dart` | 69 | `BLOCKED_ON_PUBLISH: publish monty_analysis before the plugin.` |
+| `dart run tool/check_packages.dart --invalid` | 64 | `FAILED: Usage: dart run tool/check_packages.dart [--local-hosted]` |
+
+The fresh clone contains the uncommitted patch and receives only root `dart pub get` before the checker.
+Its plugin package configuration is absent before the checker starts.
+Both package-check runs report these lines:
+
+```text
+monty_analysis archive toolchain PASSED (4 libraries, 7 assets).
+monty_analysis_plugin archive toolchain PASSED (2 libraries, 7 assets).
+Hosted plugin consumer analyze exit 0
+```
+
+`python3 -m unittest discover -s test -p 'test*.py'` returns 1 in the worktree after 84 tests.
+The external runtime checkout rejects `unions.Token` with `InvalidHostDeclaration`.
+The fresh clone's Python suite returns 0 with `Ran 84 tests` and `OK (skipped=1)`.
+Its external runtime checkout is absent.
+The root Dart suite skips the absent native checker binary.
+`git diff --check` returns 0.
 ## 2026-12-05 H5 registration and synchronous runtime proof
 
 The full work order exceeds 600 hand-written lines. This slice covers registration, experimental-path removal and synchronous runtime proof.

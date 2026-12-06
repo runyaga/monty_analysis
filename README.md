@@ -128,11 +128,22 @@ after `dart`.
 
 The plugin's local `pubspec_overrides.yaml` selects the parent checkout for development.
 Published archives exclude overrides and use hosted dependencies.
-The package check validates pub's file lists, metadata, and resolved runtime dependencies.
-It prints each dry-run status and output tail. Publish `monty_analysis` before `monty_analysis_plugin`.
+The package check validates pub archives, metadata, and resolved runtime dependencies.
+Static checks reject percent signs in directive URIs and unknown SDK libraries from the running SDK's library list.
+Each archive enters a clean directory and an isolated local hosted server.
+A consumer fetches each package with `dart pub get` and analyzes imports of every public library with `--fatal-infos`.
+A kernel entrypoint imports every library under `lib/`, including `src/`, and loads literal asset paths through `packageAssetFile`.
+The checker compiles and runs that entrypoint. Each toolchain failure fails the check.
+The hosted plugin consumer also enables the plugin in `analysis_options.yaml` and requires clean analysis.
+CI runs these checks by default.
+
+The checker prints each dry-run status and output tail. Publish `monty_analysis` before `monty_analysis_plugin`.
 Every dry run requires exit 0 and zero warnings.
-An absent hosted tool produces `BLOCKED_ON_PUBLISH` and exit 69.
-Other validation failures produce `FAILED` and exit 65, including worktree warnings.
+An absent hosted tool produces `BLOCKED_ON_PUBLISH` and exit 69 after the local toolchain checks pass.
+Other dry-run failures produce `FAILED` and exit 65, including worktree warnings.
+`dart run tool/check_packages.dart --local-hosted` also uses the local server for hosted publication dry runs.
+The server proxies other packages to pub.dev. The local checks prove neither publication nor availability on pub.dev.
+
 The root archive excludes `plugin/`.
 Pub also applies this exclusion to plugin dry runs inside the repository.
 The checker uses `GIT_CEILING_DIRECTORIES` for the plugin's worktree check to prevent ancestor ignore rules.

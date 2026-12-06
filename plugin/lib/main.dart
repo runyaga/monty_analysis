@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:isolate';
 
 import 'package:analysis_server_plugin/plugin.dart';
 import 'package:analysis_server_plugin/registry.dart';
@@ -13,7 +12,7 @@ import 'package:analyzer/file_system/file_system.dart';
 import 'package:yaml/yaml.dart';
 
 import 'package:monty_analysis/src/hostgen/manifest.dart';
-import 'package:monty_analysis/src/literal_check/rule.dart';
+import 'package:monty_analysis/src/package_asset.dart';
 
 final plugin = MontyPlugin();
 
@@ -23,21 +22,29 @@ class MontyPlugin extends Plugin {
 
   @override
   Future<void> register(PluginRegistry registry) async {
-    final entry = await Isolate.resolvePackageUri(
-      Uri.parse('package:monty_analysis/src/hostgen/emit.py'),
-    );
-    if (entry == null) throw StateError('Plugin package assets absent');
-    final assets = entry.resolve('./');
+    final assets = <String, String Function()>{
+      '@monty_analysis/emit.py': (await packageAssetFile(
+        'lib/src/hostgen/emit.py',
+      )).readAsStringSync,
+      '@monty_analysis/hostgen.dart': (await packageAssetFile(
+        'lib/src/hostgen/hostgen.dart',
+      )).readAsStringSync,
+      '@monty_analysis/manifest.dart': (await packageAssetFile(
+        'lib/src/hostgen/manifest.dart',
+      )).readAsStringSync,
+      '@monty_analysis/package_asset.dart': (await packageAssetFile(
+        'lib/src/package_asset.dart',
+      )).readAsStringSync,
+      '@monty_analysis/workspace_io.dart': (await packageAssetFile(
+        'lib/src/workspace_io.dart',
+      )).readAsStringSync,
+      '@monty_analysis/pubspec.yaml': (await packageAssetFile('pubspec.yaml'))
+          .readAsStringSync,
+      '@monty_analysis/bin/hostgen.dart': (await packageAssetFile(
+        'bin/hostgen.dart',
+      )).readAsStringSync,
+    };
     registry.registerWarningRule(MontyBindings(assets));
-    final config = await Isolate.packageConfig;
-    if (config == null) throw StateError('Plugin package configuration absent');
-    registry.registerWarningRule(
-      PythonLiterals(
-        entry.resolve('../literal_check/driver.dart'),
-        entry.resolve('../../../native/check_only/assets.json'),
-        config,
-      ),
-    );
   }
 }
 
@@ -47,7 +54,7 @@ class MontyBindings extends MultiAnalysisRule {
         name: 'monty_bindings',
         description: 'Check generated host bindings.',
       );
-  final Uri assets;
+  final Map<String, String Function()> assets;
   static const stale = LintCode(
     'monty_stale_binding',
     'Generated bindings are stale: {0}. Run dart run monty_analysis:hostgen.',
@@ -83,14 +90,13 @@ class _Bindings extends SimpleAstVisitor<void> {
     final root = context.package?.root.path;
     if (unit == null || root == null) return null;
     final paths = unit.file.provider.pathContext;
-    final path = name.startsWith('@monty_analysis/')
-        ? rule.assets.resolve(switch (name) {
-            '@monty_analysis/pubspec.yaml' => '../../../pubspec.yaml',
-            '@monty_analysis/bin/hostgen.dart' => '../../../bin/hostgen.dart',
-            _ => name.substring('@monty_analysis/'.length),
-          }).toFilePath()
-        : paths.join(root, name);
-    final file = unit.file.provider.getFile(path);
+    final String resolvedPath;
+    if (name.startsWith('@monty_analysis/')) {
+      return rule.assets[name]?.call();
+    } else {
+      resolvedPath = paths.join(root, name);
+    }
+    final file = unit.file.provider.getFile(resolvedPath);
     return file.exists ? file.readAsStringSync() : null;
   }
 
@@ -107,10 +113,13 @@ class _Bindings extends SimpleAstVisitor<void> {
         switch (child) {
           case Folder():
             walk(child);
-          case File():
+          default:
             if (child.path.endsWith('.dart') &&
                 !child.path.endsWith('.g.dart') &&
-                child.readAsStringSync().contains('@PythonStubs')) {
+                provider
+                    .getFile(child.path)
+                    .readAsStringSync()
+                    .contains('@PythonStubs')) {
               found.add(
                 paths.relative(child.path, from: root).replaceAll(r'\', '/'),
               );

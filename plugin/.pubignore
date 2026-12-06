@@ -6,3 +6,6 @@
 /pubspec.lock
 /pubspec_overrides.yaml
 .DS_Store
+
+/native/
+/lib/src/literal_check/
