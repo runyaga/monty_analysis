@@ -6,14 +6,3 @@ def absent() -> str: ...
 def alias() -> str:
     '''Alias documentation.'''
     ...
-class Docs:
-    '''Class "quoted" docs.
-Second class line.'''
-    @staticmethod
-    def method() -> str:
-        '''Method "quoted" docs.
-Second method line.'''
-        ...
-class NoDocs:
-    @staticmethod
-    def method() -> str: ...

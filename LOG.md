@@ -832,3 +832,51 @@ Acceptance output tails, all exit 0:
 - `dart --suppress-analytics test`: `00:15 +12 ~1: All tests passed!`.
 
 One native checker test skips because its generated native asset is absent.
+
+## 2026-12-05 H5 registration and synchronous runtime proof
+
+The full work order exceeds 600 hand-written lines. This slice covers registration, experimental-path removal and synchronous runtime proof.
+The decision source is `dart_monty2/docs/adr/NNNN-host-callable-declarations.md@6a3dd7db7775a54bce009b930b7fede68965f8ff`.
+The runtime authority is `dart_monty2/packages/dart_monty/lib/src/protocol/declarations/host_signature.dart@f80d1c8d8e62675acf4db564474ccbf365228e60`.
+The ADR requires async binding. This runtime exports `bindSync` without `bindAsync` or `HostRecovery`.
+
+`emit_scalar_registration` binds handlers and returns `HostBindings` or `ExternalModule.declared`.
+Callbacks receive `HostCall` and generated argument objects.
+`emit_scalars` includes codec supplements and exposes each signature's actual shape.
+`scalar_functions` lowers local aliases and private functions, and rejects unsupported module statements and unused re-export imports.
+`Lowering.__init__` accepts dotted module paths, Dart keywords and leading underscores as Python module names.
+Dart module identifiers use the identifier helper.
+`hostgen.dart` handles modules without a supplement file.
+
+Classes and decorators, including `@overload`, fail with source locations and instructions for hand-written declarations.
+The experimental constructors, conversion emitter and `BindingSession` output have no remaining consumers.
+The class fixtures and holder probes no longer represent supported output.
+The retained scalar, default, container and union goldens use H5 registration.
+
+The runtime fixture invokes hostgen through its CLI before analysis and compilation.
+The fixture builds the locked worker under `.dart_tool/worker`, or uses `DART_MONTY_WORKER`.
+Python invokes every function in two generated modules and their hand-written equivalents through real sessions.
+The proof covers defaults, variadics, unions, nominal values, omission and equal-typed parameter order.
+A separate session exercises generated free functions.
+A compile failure proves that generated synchronous callbacks reject `Future<int>`.
+Both process and FFI sessions pass.
+
+Acceptance tails:
+
+- `python3 -m unittest discover -s test -p 'test*.py'`: `Ran 86 tests in 6.348s`, `OK`.
+- `MONTY_ANALYSIS_REQUIRE_RUNTIME=1 python3 test/fixtures/runtime_consumer/verify.py`: `PASS: generated and hand-written modules invoke every declared function`.
+- The runtime verifier also prints `PASS: generated sync callback rejects Future<int>`.
+- `dart --suppress-analytics analyze --fatal-infos`: `No issues found!`.
+- `dart --suppress-analytics test`: `00:18 +12 ~1: All tests passed!`.
+- `cd plugin && dart --suppress-analytics test`: `00:01 +36: All tests passed!`.
+
+One Dart test skips because the optional native checker asset is absent.
+No files in dart_monty2 changed. No files are staged or committed.
+
+Remaining work: async binding and recovery require runtime APIs before the async proof can run.
+F3 agreement probes and F4 literal container defaults remain open.
+F6 still needs Unicode spelling and NFKC parity, plus complete identifier coverage.
+F7 still needs full presentation and registered-name agreement checks for imports and aliases.
+F8 still needs parameter-position checks for `HostOptional`.
+F9 CLI generation, required-runtime failure and equal-typed parameter order checks are covered by this slice.
+G6 remains open.

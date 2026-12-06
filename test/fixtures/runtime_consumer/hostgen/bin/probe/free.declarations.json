@@ -1,0 +1,22 @@
+{
+  "capabilities": [
+    {
+      "accepted": true,
+      "name": "free_order",
+      "reason": null,
+      "refused_parameters": []
+    }
+  ],
+  "declarations": [
+    {
+      "docstring": null,
+      "name": "free_order",
+      "signature": "def free_order(first: int, second: int) -> int:\n    ..."
+    }
+  ],
+  "default_state_version": 1,
+  "library": "bin/probe.dart",
+  "module": "free",
+  "package": "hostgen_runtime_consumer",
+  "schema": 1
+}

@@ -51,61 +51,23 @@ lane['generate'](Path(sys.argv[2]))
                 (driver.parent / 'native_lane_d_test.g.dart').read_bytes())
 
     def test_sync_handler_rejects_future_signature(self):
-        output = generate('def value() -> int: ...\nasync def later() -> int: ...')
-        self.assertIn('required int Function(_$SampleValueArgs args) $value', output)
+        output = generate('def value() -> int: ...')
+        self.assertIn('required int Function(HostCall call, _$SampleValueArgs args) $value', output)
         self.assertNotIn('FutureOr', output)
-        self.assertIn('required Future<int> Function(_$SampleLaterArgs args) $later', output)
+        with self.assertRaisesRegex(ValueError, 'bindAsync and HostRecovery'):
+            generate('async def later() -> int: ...')
 
-    def test_class_callbacks_await_in_async_closures(self):
-        output = generate('''
-class Counter:
-    @classmethod
-    def label(cls) -> str: ...
-    @staticmethod
-    def twice(value: int) -> int: ...
-    @property
-    def current(self) -> int: ...
-    def add(self) -> int: ...
-    @classmethod
-    async def later(cls) -> list[int]: ...
-''')
-        self.assertIn("'label': (p, k) => _$encodeMember(counterLabel", output)
-        self.assertIn("'twice': (p, k) => _$encodeMember(counterTwice", output)
-        self.assertIn("'current': (self) => _$encodeMember(counterCurrent", output)
-        self.assertIn("'add': (self, p, k) => _$encodeMember(counterAdd", output)
-        self.assertIn("'later': (p, k) async =>", output)
-        self.assertIn('if (result is Future<T>) return (() async => encode(await result))();', output)
-        self.assertIn('required FutureOr<String> Function(HostClass<_$SampleCounter>', output)
+    def test_classes_require_hand_written_declarations(self):
+        with self.assertRaisesRegex(ValueError, 'classes require hand-written declarations'):
+            generate('class C: ...')
 
-    def test_container_result_is_awaited_before_conversion(self):
-        output = generate('''
-def nested() -> list[list[int]]: ...
-async def mapping() -> dict[str, list[int]]: ...
-from typing import overload
-@overload
-def choose(value: str) -> list[str]: ...
-@overload
-def choose(value: bool) -> list[str]: ...
-class Counter:
-    @staticmethod
-    async def items() -> list[int]: ...
-''')
-        for handler in ('nested', 'choose1', 'choose2', 'counterItems'):
-            self.assertRegex(output, r'\(await ' + handler + r'\([^\n]+\)\)\.map\(')
-        self.assertRegex(output, r'\(await mapping\([^\n]+\)\)\.entries')
+    def test_overloads_require_hand_written_declarations(self):
+        with self.assertRaisesRegex(ValueError, '@overload require hand-written declarations'):
+            generate('from typing import overload\n@overload\ndef f(x: int) -> list[int]: ...')
 
-    def test_instance_eager_fields_stay_off_class_policy(self):
-        output = generate('''
-class Restricted:
-    __monty_exposure__ = {'init': False, 'eager_attrs': ['eager'],
-                          'lazy_attrs': [], 'allowed_methods': []}
-    eager: int
-    hidden: int
-''')
-        self.assertIn('policies: ExposurePolicies(eagerAttrs: const ExposurePolicy.none(),', output)
-        self.assertIn("instancePolicies: ExposurePolicies(eagerAttrs: ExposurePolicy.named(['eager']),", output)
-        self.assertIn("'eager': (self) =>", output)
-        self.assertNotIn("'hidden': (self) =>", output)
+    def test_class_fields_require_hand_written_declarations(self):
+        with self.assertRaisesRegex(ValueError, 'classes require hand-written declarations'):
+            generate('class C:\n    value: int')
 
 
 class ScalarDeclarationTest(unittest.TestCase):
@@ -146,17 +108,10 @@ def types(i: int, s: str, b: bool, f: float, raw: bytes,
         self.assertNotIn('BindingCodec', output)
 
     def test_alias_import_and_docs(self):
-        output = generate("""
-from typing import Any as Value
-async def fetch(value: Value) -> bytes:
-    \"\"\"Return the payload.\"\"\"
-    ...
-""")
+        output = generate('from typing import Any as Value\ndef fetch(value: Value) -> bytes:\n    """Return the payload."""\n    ...')
         self.assertIn('final MontyValue value;', output)
-        self.assertIn("String? get docs => 'Return the payload.';", output)
+        self.assertIn("docstring: 'Return the payload.'", output)
         self.assertIn('.returns(HostTypes.bytes)', output)
-        self.assertIn('isAsync: true', output)
-        self.assertIn('required Future<Uint8List> Function(', output)
 
     def test_name_collisions_still_fail(self):
         for source in ('def value() -> int: ...\ndef Value() -> int: ...',
@@ -183,7 +138,7 @@ async def fetch(value: Value) -> bytes:
                 'class FArgs: ...\ndef f() -> list[int]: ...',
                 'from typing import overload\n@overload\ndef f(x: str) -> list[int]: ...\n@overload\ndef f(x: bool) -> list[int]: ...\ndef f1() -> list[int]: ...',
                 'class C: ...\ndef state() -> int | str: ...'):
-            with self.subTest(source=source), self.assertRaisesRegex(ValueError, 'collision.*[Cc]hoose'):
+            with self.subTest(source=source), self.assertRaisesRegex(ValueError, 'hand-written declarations'):
                 generate(source)
 
     def test_generated_and_policy_names_share_collision_checks(self):
@@ -196,7 +151,7 @@ async def fetch(value: Value) -> bytes:
         with self.assertRaisesRegex(ValueError, 'supplement member collision.*choose'):
             generate('def a_b(c: int = ...) -> int: ...\ndef a(b_c: int = ...) -> int: ...')
         with self.assertRaisesRegex(ValueError, 'collision.*choose'):
-            generate('class A:\n    def b(self) -> int: ...\ndef a_b() -> int: ...')
+            generate('def f(first_name: int, firstName: int) -> int: ...')
         lowering = emit.Lowering(dict(name='sample', library='sample.dart',
             source_path='sample.pyi', source='', inline=True, form='functions'))
         with self.assertRaisesRegex(ValueError, 'collision.*choose'):
@@ -230,10 +185,10 @@ async def fetch(value: Value) -> bytes:
 
     def test_shapes_need_no_callbacks(self):
         output = generate('def value() -> int: ...')
-        self.assertIn('final _$SampleValueShape = HostCallableShape(', output)
-        self.assertIn('HostCallableShape get shape => _$SampleValueShape;', output)
-        self.assertIn('const _$SampleValueDeclaration(this.callback);', output)
+        self.assertIn('final _$SampleValueShape = _$SampleValueSignature.shape;', output)
         self.assertIn('HostSignature.empty().returns(HostTypes.intValue)', output)
+        self.assertIn(".bindSync('value'", output)
+        self.assertNotIn('ValueDeclaration', output)
 
     def test_class_form_uses_the_same_callback_contract(self):
         job = dict(name='sample', library='sample.dart', source_path='sample.pyi',
@@ -241,31 +196,25 @@ async def fetch(value: Value) -> bytes:
                    form='class', integers='int')
         output = emit.Lowering(job).emit()
         self.assertIn('abstract interface class _$SampleHost {', output)
-        self.assertIn('int value(_$SampleValueArgs args);', output)
+        self.assertIn('int value(HostCall call, _$SampleValueArgs args);', output)
         self.assertNotIn('FutureOr', output)
 
     def test_empty_surface(self):
         output = generate('')
-        self.assertIn('Map<String, _$SampleDeclaration> _$sampleFunctions() {', output)
+        self.assertIn('HostBindings _$sampleFunctions() {', output)
 
-    def test_later_surfaces_keep_the_existing_path(self):
+    def test_later_surfaces_require_hand_written_declarations(self):
         for source in ('class C: ...', 'from typing import overload\n@overload\ndef value() -> int: ...'):
-            with self.subTest(source=source):
-                self.assertIn('BindingSession', generate(source))
+            with self.subTest(source=source), self.assertRaisesRegex(ValueError, 'hand-written declarations'):
+                generate(source)
 
     def test_public_runtime_consumer(self):
         fixture = Path(__file__).parent / 'fixtures/runtime_consumer'
-        runtime = Path(os.environ.get('DART_MONTY2_PATH', fixture.resolve().parents[3] / 'dart_monty2'))
-        if not shutil.which('dart'):
-            self.skipTest('runtime consumer requires dart on PATH')
-        if not (runtime / 'packages/dart_monty/pubspec.yaml').is_file():
-            self.skipTest('runtime consumer requires dart_monty2; set DART_MONTY2_PATH')
         result = subprocess.run([sys.executable, str(fixture / 'verify.py')], text=True, capture_output=True)
+        if 'SKIP:' in result.stdout and not os.environ.get('MONTY_ANALYSIS_REQUIRE_RUNTIME'):
+            self.skipTest(result.stdout)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('PASS: runtime shapes', result.stdout)
-        self.assertIn('PASS: defaults, recipe identity, and variadics', result.stdout)
-        self.assertIn('Future<BigInt> (class)', result.stdout)
-        self.assertIn('identifier names with defaults and variadics (class, inline=False)', result.stdout)
+        self.assertIn('PASS: generated and hand-written modules', result.stdout)
 
     def test_object_requires_an_explicit_descriptor(self):
         with self.assertRaisesRegex(ValueError, 'object has no runtime descriptor; use typing.Any'):
@@ -300,28 +249,27 @@ async def fetch(value: Value) -> bytes:
         output = ShapesOnly(dict(
             name='sample', library='sample.dart', source_path='sample.pyi',
             source='def f() -> int: ...', inline=True, form='functions')).emit()
-        self.assertIn('final _$SampleFShape = HostCallableShape(', output)
+        self.assertIn('final _$SampleFShape = _$SampleFSignature.shape;', output)
         self.assertNotIn('abstract interface class _$SampleDeclaration', output)
 
     def test_none_callbacks_use_empty_records(self):
-        output = generate('def value() -> None: ...\nasync def later() -> None: ...')
-        self.assertIn('required () Function(_$SampleValueArgs args) $value', output)
-        self.assertIn('required Future<()> Function(_$SampleLaterArgs args) $later', output)
+        output = generate('def value() -> None: ...')
+        self.assertIn('required () Function(HostCall call, _$SampleValueArgs args) $value', output)
 
     def test_scalar_aliases_preserve_python_names(self):
         job = dict(name='sample', library='sample.dart', source_path='sample.pyi',
                    source='def switch(class_: int) -> int: ...', inline=True,
                    form='functions', integers='int', aliases={'switch': 'switchValue', 'class_': 'classValue'})
         output = emit.Lowering(job).emit()
-        self.assertIn('required int Function(_$SampleSwitchValueArgs args) $switchValue', output)
-        self.assertIn("String get name => 'switch';", output)
+        self.assertIn('required int Function(HostCall call, _$SampleSwitchValueArgs args) $switchValue', output)
+        self.assertIn(".bindSync('switch'", output)
         self.assertIn("positionalOrKeyword('class_', HostTypes.intValue)", output)
         self.assertNotIn('BindingSession', output)
         self.assertNotIn('Supplement', output)
 
     def test_module_names_fail_before_emission(self):
-        for name in ('math-tools', 'switch', '123', 'bad.name'):
-            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'invalid module name.*[Uu]se an? (ASCII|Python) identifier'):
+        for name in ('math-tools', '123', 'bad..name'):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'invalid module name.*Use a Python identifier'):
                 emit.Lowering(dict(name=name, library='sample.dart', source_path='sample.pyi', source='', inline=False, form='functions'))
 
     def test_python_keyword_module_name_fails(self):
@@ -371,17 +319,14 @@ async def fetch(value: Value) -> bytes:
                                     input=json.dumps(dict(jobs=jobs, hashes={})), cwd=temporary,
                                     text=True, capture_output=True)
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn('split the jobs into separate Dart libraries', result.stderr)
+            self.assertIn('classes require hand-written declarations', result.stderr)
             self.assertEqual(list(Path(temporary).iterdir()), [])
 
     def test_module_metadata_reaches_registration(self):
-        job = dict(name='tools', library='sample.dart', source_path='sample.pyi',
-                   source='"""Tools documentation."""\ndef f() -> int: ...',
-                   inline=False, form='functions')
-        output = emit.Lowering(job).emit()
-        self.assertIn("String get name => 'tools';", output)
-        self.assertIn("String? get docs => 'Tools documentation.';", output)
-        self.assertIn('final Map<String, _$ToolsDeclaration> functions;', output)
+        output = emit.Lowering(dict(name='tools', library='sample.dart', source_path='sample.pyi',
+            source='"""Tools documentation."""\ndef f() -> int: ...', inline=False, form='functions')).emit()
+        self.assertIn("ExternalModule.declared('tools'", output)
+        self.assertIn("docstring: 'Tools documentation.'", output)
 
     def test_scalar_goldens(self):
         fixture = Path(__file__).parent / 'fixtures/runtime_consumer'
@@ -443,7 +388,7 @@ class DefaultsDeclarationTest(unittest.TestCase):
         self.assertIn('final HostDefault<MontyValue> fYDefault;', output)
         self.assertIn('defaultValue: supplement.fXDefault', output)
         self.assertNotIn('fXDefault()', output)
-        self.assertIn("'f': _$SampleFDeclaration($f, supplement)", output)
+        self.assertIn("_$SampleFSignature(supplement).bindSync('f'", output)
         self.assertIn('HostCallableShape _$SampleFShape(_$SampleSupplement supplement)', output)
 
     def test_invalid_defaults_fail_with_source_locations(self):
@@ -507,7 +452,7 @@ class DefaultsDeclarationTest(unittest.TestCase):
 
     def test_supplement_callback_uses_escaped_factory_parameter(self):
         output = generate('def supplement(x: int = ...) -> int: ...')
-        self.assertIn('_$SampleSupplementDeclaration($supplement, supplement)', output)
+        self.assertIn('$supplement(call, _$SampleSupplementArgs(value))', output)
 
     def test_recipe_names_use_function_and_parameter_aliases(self):
         output = emit.Lowering(dict(name='sample', library='sample.dart',
@@ -517,12 +462,9 @@ class DefaultsDeclarationTest(unittest.TestCase):
         self.assertIn('final HostDefault<int> cafeDefaultValueDefault;', output)
         self.assertIn('defaultValue: supplement.cafeDefaultValueDefault', output)
 
-    def test_deferred_variadic_locals_escape_generator_names(self):
-        output = generate('class C: ...\ndef f(*p: int, **entry: int) -> int | str: ...')
-        self.assertIn('final $p = decodeArgument', output)
-        self.assertIn('final $entry = decodeArgument', output)
-        self.assertIn('final List<int> p;', output)
-        self.assertIn('final Map<String, int> entry;', output)
+    def test_class_with_variadic_function_requires_hand_written_declarations(self):
+        with self.assertRaisesRegex(ValueError, 'classes require hand-written declarations'):
+            generate('class C: ...\ndef f(*items: int) -> int: ...')
 
     def test_default_supplement_name_collisions_fail(self):
         with self.assertRaisesRegex(ValueError, 'supplement member collision.*choose'):
@@ -681,7 +623,7 @@ class RecursiveDeclarationTest(unittest.TestCase):
         for inline in (True, False):
             for form in ('functions', 'class'):
                 job = dict(name='sample', library='sample.dart', source_path='sample.pyi',
-                    source='class Token: ...\ndef f(value: list[Token | str]) -> Token: ...',
+                    source='def f(value: list[Token | str]) -> Token: ...',
                     inline=inline, form=form, codecs={'Token': {'type': 'Token', 'member': 'switch'}})
                 output = emit.Lowering(job).emit()
                 self.assertIn('final HostCodec<Token, MontyValue> $switch;', output)
@@ -931,3 +873,20 @@ class RecursiveDeclarationTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class H5RegistrationTest(unittest.TestCase):
+    def test_module_paths_and_dart_keywords(self):
+        for name in ('set', 'type', 'sync', '_internal', 'tools.nested'):
+            output = emit.Lowering(dict(name=name, library='sample.dart', source_path='sample.pyi',
+                source='def f() -> int: ...', inline=False, form='functions')).emit()
+            self.assertIn(f"ExternalModule.declared('{name}'", output)
+
+    def test_private_and_alias_names_match_registered_names(self):
+        output = generate('from typing import TypeAlias\nCount: TypeAlias = int\ndef _private(x: Count) -> int: ...')
+        self.assertIn(".bindSync('_private'", output)
+
+    def test_module_statements_require_hand_written_declarations(self):
+        for source in ('from helpers import exported', '__all__ = ["f"]', 'version: int = 1'):
+            with self.subTest(source=source), self.assertRaisesRegex(ValueError, 'hand-written|unsupported'):
+                generate(source)

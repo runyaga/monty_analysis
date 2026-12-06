@@ -71,6 +71,14 @@ dart_monty:
       integers: int
 ```
 
+Generated free-function factories return `HostBindings`.
+Generated module factories return `ExternalModule.declared` values for `HostBindings(modules:)`.
+Each callback receives `HostCall` and its generated argument object.
+Registration uses `HostSignature.bindSync` and preserves Python names and docstrings.
+Classes, decorators, re-exports and annotated module values require hand-written declarations.
+Async generation requires the runtime's `bindAsync` and `HostRecovery` APIs.
+The H5 runtime supplies synchronous binding only.
+
 ## Enable analyzer checks
 
 Add the hosted plugin to the application's `analysis_options.yaml`:
@@ -110,6 +118,8 @@ python3 -m unittest discover -s test -p 'test_*.py' -v
 
 The native bridge test requires a local checker build and reports a skip
 when that asset is absent. The Python golden test invokes `dart format`.
+The runtime fixture builds the checkout’s locked native worker under `.dart_tool/worker`.
+`DART_MONTY_WORKER` selects an existing matching worker.
 For an offline environment, add `--offline` to `dart pub get`. If telemetry
 cannot write to the user's home directory, put `--suppress-analytics` directly
 after `dart`.

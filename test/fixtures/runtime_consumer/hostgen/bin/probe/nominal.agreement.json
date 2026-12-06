@@ -1,0 +1,48 @@
+{
+  "module": "nominal",
+  "probes": [
+    {
+      "call": "create(unexpected=1)",
+      "case": "unexpected-keyword",
+      "declaration": "create",
+      "expected": "TypeError",
+      "parameter": null
+    },
+    {
+      "call": "read(value=None)",
+      "case": "declared",
+      "declaration": "read",
+      "expected": "accepted",
+      "parameter": "value"
+    },
+    {
+      "call": "read(value='wrong')",
+      "case": "wrong-type",
+      "declaration": "read",
+      "expected": "TypeError",
+      "parameter": "value"
+    },
+    {
+      "call": "read(value=None)",
+      "case": "none",
+      "declaration": "read",
+      "expected": "TypeError",
+      "parameter": "value"
+    },
+    {
+      "call": "read()",
+      "case": "missing-required",
+      "declaration": "read",
+      "expected": "TypeError",
+      "parameter": "value"
+    },
+    {
+      "call": "read(unexpected=1)",
+      "case": "unexpected-keyword",
+      "declaration": "read",
+      "expected": "TypeError",
+      "parameter": null
+    }
+  ],
+  "schema": 1
+}
