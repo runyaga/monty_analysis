@@ -22,8 +22,11 @@ const free = 'def free_order(first: int, second: int) -> int: ...';
 
 ExternalModule manualRuntime() => ExternalModule.declared(
   'runtime',
-  all: ['order', 'defaults', 'collect', 'union', 'omitted', '_hidden'],
+  all: ['order', 'defaults', 'collect', 'union', 'omitted', '_hidden', 'later'],
   functions: [
+    HostSignature.parameter(
+      const HostParameter.positionalOrKeyword('value', HostTypes.intValue),
+    ).returns(HostTypes.intValue).bindAsync('later', (_, value) async => value),
     HostSignature.parameter(
       const HostParameter.positionalOrKeyword('x', HostTypes.intValue),
     ).returns(HostTypes.intValue).bindSync('_hidden', (_, value) => value),
@@ -96,6 +99,7 @@ Future<void> main() async {
   );
   final generated = _$runtimeModule(
     $hidden: (_, args) => args.x,
+    $later: (_, args) async => args.value,
     $order: (call, args) {
       if (call.invocationId.isEmpty) throw StateError('missing invocation ID');
       return args.first * 10 + args.second;
@@ -117,6 +121,7 @@ Future<void> main() async {
 import runtime
 import nominal
 assert runtime._hidden(1) == 1
+assert await runtime.later(9) == 9
 assert runtime.order(2, 7) == 27
 assert runtime.order(7, 2) == 72
 assert runtime.defaults() == 7

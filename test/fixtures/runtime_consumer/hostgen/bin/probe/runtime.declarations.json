@@ -35,6 +35,12 @@
       "name": "_hidden",
       "reason": null,
       "refused_parameters": []
+    },
+    {
+      "accepted": true,
+      "name": "later",
+      "reason": null,
+      "refused_parameters": []
     }
   ],
   "declarations": [
@@ -67,6 +73,11 @@
       "docstring": null,
       "name": "_hidden",
       "signature": "def _hidden(x: int) -> int:\n    ..."
+    },
+    {
+      "docstring": null,
+      "name": "later",
+      "signature": "async def later(value: int) -> int:\n    ..."
     }
   ],
   "default_state_version": 1,

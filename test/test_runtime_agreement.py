@@ -19,7 +19,7 @@ class AgreementTest(unittest.TestCase):
 
     def test_only_exact_mutated_field_proves_detection(self):
         root = ['declarations', 0, 'shape', 'parameters', 0]
-        for field in ('kind', 'type', 'default'):
+        for field in ('name', 'kind', 'type', 'default', 'async'):
             good = self.diff(agreement.FIELD_PATHS[field])
             self.assertTrue(agreement.detected(field, (1, good)))
             for path in (root + ['type', 'kind'], root + [field, 'value'],
@@ -35,14 +35,10 @@ class AgreementTest(unittest.TestCase):
         self.assertFalse(agreement.detected(agreement.TRUNCATION, (1, bad)))
         self.assertFalse(agreement.detected(agreement.TRUNCATION, (1, good + bad)))
 
-    def test_async_rejection_requires_the_only_compiler_error(self):
-        output = ('DECLARATION REJECTION ' + json.dumps({
-            'path': agreement.ASYNC_PATH, 'phase': 'compiler'}) + '\n'
-                  "observer.dart:1:1: Error: The method 'bindAsync' isn't defined for the type 'X'.\n")
-        self.assertTrue(agreement.detected('async', (1, output)))
-        mixed = output + 'observer.dart:2:1: Error: Invalid assignment.\n'
-        self.assertFalse(agreement.detected('async', (1, mixed)))
-        self.assertFalse(agreement.async_rejection_only(mixed))
+    def test_async_rejection_does_not_prove_model_difference(self):
+        output = 'DECLARATION REJECTION ' + json.dumps({
+            'path': agreement.FIELD_PATHS['async'], 'phase': 'compiler'}) + '\n'
+        self.assertFalse(agreement.detected('async', (1, output)))
 
     def test_variadic_probe_cardinalities(self):
         import ast
@@ -123,6 +119,16 @@ class ObserverRegressionTest(unittest.TestCase):
         worker = cls.fixture / '.dart_tool/worker/release/dart_monty_worker'
         if not cls.env.get('DART_MONTY_WORKER') and worker.exists():
             cls.env['DART_MONTY_WORKER'] = str(worker)
+
+    def test_async_callbacks_resolve_values_and_conversion_errors(self):
+        with tempfile.TemporaryDirectory(dir=self.fixture / '.dart_tool') as temporary:
+            runner = agreement.Agreement(self.fixture, Path(temporary), self.env)
+            for side, path in [('pyi', runner.contract), ('manual', runner.manual)]:
+                path.write_text(agreement.mutate(path.read_text(), side, 'async'))
+            result = runner.run()
+            self.assertEqual(result[0], 0, result[1])
+            self.assertIn('45 binding probes', result[1])
+            self.assertNotIn('RUNTIME FAILURE', result[1])
 
     def test_typed_values_and_failed_probe_comparison(self):
         with tempfile.TemporaryDirectory(dir=self.fixture / '.dart_tool') as temporary:

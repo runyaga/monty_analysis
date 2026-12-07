@@ -185,7 +185,7 @@ Future<Map<String, Object?>> observe(
     for (final (index, probe) in probes.indexed) {
       final name = probe['declaration'] as String;
       final label = '$name.probes[$index].${probe['case']}';
-      final call = 'agreement.${probe['call']}';
+      final call = '${probe['async'] == true ? 'await ' : ''}agreement.${probe['call']}';
       final expected = probe['expected'] as String;
       calls = 0;
       try {

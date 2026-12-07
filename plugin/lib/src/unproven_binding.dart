@@ -184,7 +184,9 @@ class _Advice extends RecursiveAstVisitor<void> {
         } else if (raw == null) {
           final value = facts.resolve(item);
           final known = field == 'functions'
-              ? value is MethodInvocation && runtimeApi(value.methodName.element, 'HostSignature', 'bindSync')
+              ? value is MethodInvocation &&
+                    (runtimeApi(value.methodName.element, 'HostSignature', 'bindSync') ||
+                        runtimeApi(value.methodName.element, 'HostSignature', 'bindAsync'))
               : creation(
                       item,
                       {'modules': 'ExternalModule', 'classes': 'ClassType', 'receivers': 'ClassInstance'}[field] ?? '',
@@ -217,6 +219,7 @@ class _Advice extends RecursiveAstVisitor<void> {
         runtimeApi(node.methodName.element, 'HostSignature') &&
         {
           'bindSync',
+          'bindAsync',
           'bindMethod',
           'bindClassMethod',
           'bindStaticMethod',
@@ -226,7 +229,7 @@ class _Advice extends RecursiveAstVisitor<void> {
       boundary(node, args.isEmpty ? '<dynamic>' : facts.bounded(() => text(args.first)) ?? '<dynamic>', () {
         signature(node.target);
         if (args.lastOrNull?.staticType is DynamicType) fields.add('callback (dynamic)');
-        if (node.methodName.name != 'bindSync' && args.length > 1) type(args[1], 'receiver');
+        if (!{'bindSync', 'bindAsync'}.contains(node.methodName.name) && args.length > 1) type(args[1], 'receiver');
       });
     }
     if (!cascade(node) &&

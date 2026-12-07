@@ -186,7 +186,7 @@ class CollisionFixture extends AnalysisRuleTest {
   void setUp() {
     rule = MontyBindingCollision();
     final package = newPackage('dart_monty');
-    final root = Directory('../../dart_monty2/packages/dart_monty');
+    final root = Directory('${Platform.environment['DART_MONTY2_PATH'] ?? '../../dart_monty2'}/packages/dart_monty');
     for (final file in Directory('${root.path}/lib').listSync(recursive: true).whereType<File>()) {
       if (file.path.endsWith('.dart'))
         package.addFile(file.path.substring(root.path.length + 1), file.readAsStringSync());
@@ -243,6 +243,13 @@ void main() {
   late CollisionFixture fixture;
   setUp(() => fixture = CollisionFixture()..setUp());
   tearDown(() => fixture.tearDown());
+  test('async binding shares the synchronous namespace', () async {
+    await fixture.check(
+      'm.HostBindings(functions: [${fn('fetch')}, '
+          'm.HostSignature.empty().returns(m.HostTypes.intValue).bindAsync("fetch", (_, _) async => 1)]);',
+      'fetch',
+    );
+  });
   for (final (index, record) in cases.indexed) {
     test('runtime agreement $index ${record.path}', () async {
       String? path;

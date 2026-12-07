@@ -24,7 +24,7 @@ class AdviceFixture extends AnalysisRuleTest {
   void setUp() {
     rule = MontyUnprovenBinding();
     final package = newPackage('dart_monty');
-    final root = Directory('../../dart_monty2/packages/dart_monty');
+    final root = Directory('${Platform.environment['DART_MONTY2_PATH'] ?? '../../dart_monty2'}/packages/dart_monty');
     for (final file in Directory('${root.path}/lib').listSync(recursive: true).whereType<File>()) {
       if (file.path.endsWith('.dart')) {
         package.addFile(file.path.substring(root.path.length + 1), file.readAsStringSync());
@@ -73,6 +73,19 @@ void main() {
   late AdviceFixture fixture;
   setUp(() => fixture = AdviceFixture()..setUp());
   tearDown(() => fixture.tearDown());
+  test('async binding reports unproven result descriptors', () async {
+    await fixture.check(
+      'm.HostSignature.empty().returns(m.HostTypes.any).bindAsync("f", (_, _) async => throw "never execute");',
+      ["Unproven binding 'f': result (Any)."],
+    );
+  });
+  test('async callback is proven without a receiver descriptor', () async {
+    await fixture.check(
+      'm.HostBindings(functions: [m.HostSignature.empty().returns($intType)'
+      '.bindAsync("f", (_, _) async => 1)]);',
+      [],
+    );
+  });
   for (final (type, value) in [
     (intType, '1'),
     ('m.HostTypes.string', '"ok"'),

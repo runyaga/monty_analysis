@@ -57,7 +57,7 @@ try:
              for declaration in json.loads(path.read_text())['declarations']}
     assert sorted(names) == manifest['declaredNames'], 'manifest membership differs from declarations'
     raw_names = {node.name for path in (ROOT / 'hostgen').rglob('*.raw.pyi')
-                 for node in ast.parse(path.read_text()).body if isinstance(node, ast.FunctionDef)}
+                 for node in ast.parse(path.read_text()).body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
     assert raw_names == names, 'raw stubs differ from declarations'
     assert '_hidden' in names, 'private module function missing from manifest'
     run('dart', '--suppress-analytics', 'analyze', '--fatal-infos')

@@ -26,10 +26,6 @@ FIELD_PATHS = {
     'default': ['declarations', 0, 'shape', 'parameters', 0, 'default'],
     'async': ['declarations', 0, 'shape', 'async'],
 }
-ASYNC_PATH = FIELD_PATHS['async']
-ASYNC_GENERATION_DIAGNOSTIC = (
-    'async declarations require bindAsync and HostRecovery, absent from the '
-    'dart_monty public API. Use a synchronous def until the runtime exports both names')
 
 
 def emitter():
@@ -70,7 +66,8 @@ def mutate(source, side, field):
             'type': (".varArgs('items', HostTypes.intValue)",
                      ".varArgs('items', HostTypes.floatValue)"),
             'default': ('HostDefault<int>.value(7)', 'HostDefault<int>.value(8)'),
-            'async': ('.bindSync(', '.bindAsync('),
+            'async': (".bindSync('sample', (_, args) {",
+                      ".bindAsync('sample', (_, args) async {"),
         },
     }
     return replace_once(source, *edits[side][field])
@@ -98,11 +95,13 @@ class Agreement:
         generated = lowering.emit()
         # The callback adapter belongs to the fixture, independent of declarations.
         callbacks = re.findall(
-            r'^  required .* Function\(HostCall call, .* args\) ([\w$]+),',
+            r'^  required (.*) Function\(HostCall call, .* args\) ([\w$]+),',
             generated, re.M)
         if len(callbacks) != 1:
             raise ValueError('Agreement fixture requires one callback adapter')
-        adapter = self.adapter.replace('CALLBACK', callbacks[0])
+        result_type, callback = callbacks[0]
+        adapter = self.adapter.replace('CALLBACK', callback).replace(
+            'ASYNC', 'async ' if result_type.startswith('Future<') else '')
         declarations = generated + '\n' + adapter + '\n' + self.manual.read_text()
         observer = self.template.replace('// AGREEMENT_DECLARATIONS', declarations)
         (self.directory / 'observer.dart').write_text(observer)
@@ -116,10 +115,6 @@ class Agreement:
         try:
             self.generate()
         except ValueError as error:
-            if str(error).partition('MONTY_UNSUPPORTED_SOURCE ')[2] == ASYNC_GENERATION_DIAGNOSTIC:
-                return 1, 'DECLARATION REJECTION ' + json.dumps({
-                    'path': ASYNC_PATH, 'phase': 'generation',
-                    'diagnostic': ASYNC_GENERATION_DIAGNOSTIC}) + '\n'
             return 1, 'GENERATION REJECTION agreement.sample: ' + str(error) + '\n'
         compiled = command([
             'dart', '--suppress-analytics', 'compile', 'kernel',
@@ -128,10 +123,6 @@ class Agreement:
             str(self.directory / 'observer.dill'),
         ], self.fixture, self.env)
         if compiled.returncode:
-            # H5 has no async binder. Its compiler diagnostic names the refused API.
-            if async_rejection_only(compiled.stdout):
-                return 1, ('DECLARATION REJECTION ' + json.dumps({
-                    'path': ASYNC_PATH, 'phase': 'compiler'}) + '\n' + compiled.stdout)
             return 2, 'BUILD FAILURE:\n' + compiled.stdout
         observed = command([
             'dart', str(self.directory / 'observer.dill'),
@@ -147,31 +138,10 @@ def report(label, result):
     return code
 
 
-def async_rejection_only(output):
-    errors = re.findall(r'^.*Error: (.*)$', output, re.M)
-    return (len(errors) == 1 and
-            errors[0].startswith("The method 'bindAsync' isn't defined"))
-
-
 def detected(field, result):
     code, output = result
     if code != 1 or 'RUNTIME FAILURE' in output or 'BUILD FAILURE' in output:
         return False
-    if field == 'async':
-        lines = output.splitlines()
-        if not lines or not lines[0].startswith('DECLARATION REJECTION '):
-            return False
-        try:
-            rejection = json.loads(lines[0][len('DECLARATION REJECTION '):])
-        except ValueError:
-            return False
-        if rejection.get('path') != ASYNC_PATH:
-            return False
-        if rejection.get('phase') == 'generation':
-            return (len(lines) == 1 and rejection.get('diagnostic') ==
-                    ASYNC_GENERATION_DIAGNOSTIC)
-        return (rejection.get('phase') == 'compiler' and
-                'MODEL DIFFERENCE' not in output and async_rejection_only(output))
     differences = []
     for line in output.splitlines():
         if line.startswith('MODEL DIFFERENCE '):

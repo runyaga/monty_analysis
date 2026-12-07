@@ -2,6 +2,7 @@
   "module": "free",
   "probes": [
     {
+      "async": false,
       "call": "free_order(first=1, second=1)",
       "case": "declared-call",
       "declaration": "free_order",
@@ -9,6 +10,7 @@
       "parameter": null
     },
     {
+      "async": false,
       "call": "free_order(first=1, second=1)",
       "case": "declared",
       "declaration": "free_order",
@@ -16,6 +18,7 @@
       "parameter": "first"
     },
     {
+      "async": false,
       "call": "free_order(first='wrong', second=1)",
       "case": "wrong-type",
       "declaration": "free_order",
@@ -23,6 +26,7 @@
       "parameter": "first"
     },
     {
+      "async": false,
       "call": "free_order(first=None, second=1)",
       "case": "none",
       "declaration": "free_order",
@@ -30,6 +34,7 @@
       "parameter": "first"
     },
     {
+      "async": false,
       "call": "free_order(first=True, second=1)",
       "case": "bool-for-int",
       "declaration": "free_order",
@@ -37,6 +42,7 @@
       "parameter": "first"
     },
     {
+      "async": false,
       "call": "free_order(first=-9007199254740992, second=1)",
       "case": "integer--9007199254740992",
       "declaration": "free_order",
@@ -44,6 +50,7 @@
       "parameter": "first"
     },
     {
+      "async": false,
       "call": "free_order(first=9007199254740992, second=1)",
       "case": "integer-9007199254740992",
       "declaration": "free_order",
@@ -51,6 +58,7 @@
       "parameter": "first"
     },
     {
+      "async": false,
       "call": "free_order(first=-9007199254740993, second=1)",
       "case": "integer--9007199254740993",
       "declaration": "free_order",
@@ -58,6 +66,7 @@
       "parameter": "first"
     },
     {
+      "async": false,
       "call": "free_order(first=9007199254740993, second=1)",
       "case": "integer-9007199254740993",
       "declaration": "free_order",
@@ -65,6 +74,7 @@
       "parameter": "first"
     },
     {
+      "async": false,
       "call": "free_order(second=1)",
       "case": "missing-required",
       "declaration": "free_order",
@@ -72,6 +82,7 @@
       "parameter": "first"
     },
     {
+      "async": false,
       "call": "free_order(first=1, second=1)",
       "case": "declared",
       "declaration": "free_order",
@@ -79,6 +90,7 @@
       "parameter": "second"
     },
     {
+      "async": false,
       "call": "free_order(first=1, second='wrong')",
       "case": "wrong-type",
       "declaration": "free_order",
@@ -86,6 +98,7 @@
       "parameter": "second"
     },
     {
+      "async": false,
       "call": "free_order(first=1, second=None)",
       "case": "none",
       "declaration": "free_order",
@@ -93,6 +106,7 @@
       "parameter": "second"
     },
     {
+      "async": false,
       "call": "free_order(first=1, second=True)",
       "case": "bool-for-int",
       "declaration": "free_order",
@@ -100,6 +114,7 @@
       "parameter": "second"
     },
     {
+      "async": false,
       "call": "free_order(first=1, second=-9007199254740992)",
       "case": "integer--9007199254740992",
       "declaration": "free_order",
@@ -107,6 +122,7 @@
       "parameter": "second"
     },
     {
+      "async": false,
       "call": "free_order(first=1, second=9007199254740992)",
       "case": "integer-9007199254740992",
       "declaration": "free_order",
@@ -114,6 +130,7 @@
       "parameter": "second"
     },
     {
+      "async": false,
       "call": "free_order(first=1, second=-9007199254740993)",
       "case": "integer--9007199254740993",
       "declaration": "free_order",
@@ -121,6 +138,7 @@
       "parameter": "second"
     },
     {
+      "async": false,
       "call": "free_order(first=1, second=9007199254740993)",
       "case": "integer-9007199254740993",
       "declaration": "free_order",
@@ -128,6 +146,7 @@
       "parameter": "second"
     },
     {
+      "async": false,
       "call": "free_order(first=1)",
       "case": "missing-required",
       "declaration": "free_order",
@@ -135,6 +154,7 @@
       "parameter": "second"
     },
     {
+      "async": false,
       "call": "free_order(first=1, second=1, unexpected=1)",
       "case": "unexpected-keyword",
       "declaration": "free_order",

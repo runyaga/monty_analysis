@@ -102,7 +102,7 @@ class StubFixture extends AnalysisRuleTest {
   void setUp() {
     rule = MontyInvalidStub();
     final package = newPackage('dart_monty');
-    final root = Directory('../../dart_monty2/packages/dart_monty');
+    final root = Directory('${Platform.environment['DART_MONTY2_PATH'] ?? '../../dart_monty2'}/packages/dart_monty');
     for (final file in Directory('${root.path}/lib').listSync(recursive: true).whereType<File>()) {
       if (file.path.endsWith('.dart'))
         package.addFile(file.path.substring(root.path.length + 1), file.readAsStringSync());
@@ -136,6 +136,19 @@ void check(m.Monty pool, dynamic opaque) { $body }
 }
 
 void main() {
+  test('async registration enables checkout stub validation', () async {
+    final fixture = StubFixture()..setUp();
+    try {
+      await fixture.check(
+        'pool.checkout(hostBindings: m.HostBindings(functions: ['
+            'm.HostSignature.empty().returns(m.HostTypes.intValue).bindAsync("f", (_, _) async => 1)]), '
+            'typeCheckStubs: "x = ?");',
+        '?',
+      );
+    } finally {
+      fixture.tearDown();
+    }
+  });
   test('three scanners agree through supported checkout', () async {
     final python = await Process.start('python3', [
       '-c',

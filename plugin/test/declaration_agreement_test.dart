@@ -246,7 +246,7 @@ class DeclarationFixture extends AnalysisRuleTest {
   void setUp() {
     rule = MontyInvalidDeclaration();
     final package = newPackage('dart_monty');
-    final root = Directory('../../dart_monty2/packages/dart_monty');
+    final root = Directory('${Platform.environment['DART_MONTY2_PATH'] ?? '../../dart_monty2'}/packages/dart_monty');
     for (final file in Directory('${root.path}/lib').listSync(recursive: true).whereType<File>()) {
       if (file.path.endsWith('.dart'))
         package.addFile(file.path.substring(root.path.length + 1), file.readAsStringSync());
@@ -285,6 +285,21 @@ void main() {
   late DeclarationFixture fixture;
   setUp(() => fixture = DeclarationFixture()..setUp());
   tearDown(() => fixture.tearDown());
+  test('async callable name requires a Python identifier', () async {
+    await fixture.check(
+      'm.HostSignature.empty().returns(m.HostTypes.intValue).bindAsync("bad-name", (_, _) async => 1);',
+      'callable name',
+      span: '"bad-name"',
+    );
+  });
+  test('async binding participates in annotation shadowing', () async {
+    await fixture.check(
+      'm.HostBindings(functions: [m.HostSignature.empty().returns(m.HostTypes.intValue)'
+          '.bindAsync("int", (_, _) async => 1)]);',
+      'annotation shadowing',
+      span: 'm.HostTypes.intValue',
+    );
+  });
   for (final (index, record) in cases.indexed) {
     test('runtime agreement $index $record', () async {
       expect(runtimeCategory(record), record.category);

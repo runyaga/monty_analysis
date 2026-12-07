@@ -65,7 +65,8 @@ class _Declarations extends RecursiveAstVisitor<void> {
         final bind = facts.resolve(item);
         if (bind is! MethodInvocation ||
             bind.isCascaded ||
-            !runtimeApi(bind.methodName.element, 'HostSignature', 'bindSync'))
+            !(runtimeApi(bind.methodName.element, 'HostSignature', 'bindSync') ||
+                runtimeApi(bind.methodName.element, 'HostSignature', 'bindAsync')))
           return false;
         final args = facts.positional(bind.argumentList);
         if (args.isEmpty) return false;
@@ -130,7 +131,7 @@ class _Declarations extends RecursiveAstVisitor<void> {
     if (inCascade(node)) return super.visitMethodInvocation(node);
     final element = node.methodName.element;
     if (runtimeApi(element, 'HostSignature') || runtimeApi(element, 'HostParameters')) {
-      if ({'bindSync', 'bindMethod', 'bindClassMethod', 'bindStaticMethod'}.contains(element?.name)) {
+      if ({'bindSync', 'bindAsync', 'bindMethod', 'bindClassMethod', 'bindStaticMethod'}.contains(element?.name)) {
         final args = facts.positional(node.argumentList);
         if (args.isNotEmpty) {
           final name = facts.bounded(() => facts.name(args.first, node));
