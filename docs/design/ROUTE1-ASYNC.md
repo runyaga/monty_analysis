@@ -22,22 +22,38 @@ repairs the async agreement proof. Classes are a later slice.
 
 ## Change
 
-1. `emit.py`: accept `AsyncFunctionDef` at module level. For an async
-   function, the callback parameter type is `Future<R> Function(HostCall, Args)`
-   and registration emits `.bindAsync(name, (call, value) => cb(call, Args(...)))`.
-   The `abstract interface class ...Host` method returns `Future<R>`.
-   Delete the async refusal.
-2. `tool/runtime_agreement.py`: async is a field difference like the others.
+`emit.py` already types async callbacks and `...Host` methods as `Future<R>`
+(`lib/src/hostgen/emit.py:1058`, `:1082`, `:1141`). What is missing:
+
+1. `emit.py`: delete the async refusal (`:709`). Registration emits
+   `.bindAsync(` for an async entry and `.bindSync(` otherwise (`:1075`).
+   The emitted `...Shape` for an async function must report `isAsync: true`.
+   `HostSignature.shape` is always synchronous, so take the shape from the
+   bound function or build `HostCallableShape(..., isAsync: true)`, whichever
+   the public API allows.
+2. `emit.py` `agreement_probes` (`:1326`): async probes await the call, so a
+   probe observes the resolved value or the raised error, not a pending future.
+3. `tool/runtime_agreement.py`: async is a field difference like the others.
    The `manual.async` mutation becomes `.bindSync('sample', (_, args) {` to
    `.bindAsync('sample', (_, args) async {`. Detection for `async` uses the
-   same `MODEL DIFFERENCE` path check as the other fields, at
-   `['declarations', 0, 'shape', 'async']`. Delete `ASYNC_GENERATION_DIAGNOSTIC`,
-   `async_rejection_only` and the two rejection branches.
-3. Tests: replace the refusal assertions (`test/test_emit.py:130`, `:136`,
+   `MODEL DIFFERENCE` path check at `['declarations', 0, 'shape', 'async']`.
+   Delete `ASYNC_GENERATION_DIAGNOSTIC`, `async_rejection_only` and the two
+   rejection branches. The adapter `test/fixtures/runtime_consumer/agreement/generated.dart.txt`
+   must compile against both a sync and an async generated parameter, for
+   example by building the adapter from the callback's declared result type.
+4. `test/test_runtime_agreement.py`: replace the async rejection assertions
+   and the `async_rejection_only` calls with the difference-path expectation.
+5. `test/test_emit.py`: replace the refusal assertions (`:130`, `:136`,
    `:1092`) with emission tests for an async function, inline and module forms.
-   The runtime consumer fixture gains one async function so `verify.py` runs it
-   end to end through a real worker.
-4. README line 79 and the regenerated fixtures and manifest follow the change.
+6. Runtime consumer fixture: add one async function. `verify.py:59` and
+   `construction_probe.py` (`:280`, `:407`, `:429`, `:451`) accept
+   `ast.AsyncFunctionDef` and await async calls in their Python assertions.
+7. Analyzer plugin: every rule that recognises `bindSync` also recognises
+   `bindAsync` (`plugin/lib/src/binding_collision.dart:153`,
+   `invalid_declaration.dart:68`, `:133`, `invalid_stub.dart:86`,
+   `unproven_binding.dart:187`, `:219`), with one test per rule.
+8. README lines 77 to 80 describe sync and async registration. Regenerate the
+   fixtures and the manifest.
 
 ## Acceptance
 
