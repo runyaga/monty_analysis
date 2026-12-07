@@ -15,3 +15,6 @@ def omitted(*, value: HostOptional[int | None]) -> bool:
 
 def _hidden(x: int) -> int:
     ...
+
+async def later(value: int) -> int:
+    ...

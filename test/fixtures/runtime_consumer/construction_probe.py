@@ -277,7 +277,7 @@ def verify_construction(repo, root, runtime, run):
             artifacts = emitter.presentations(lowering)
             names = sorted(fn.name for fn in lowering.scalar_functions())
             raw_names = sorted(fn.name for fn in ast.parse(artifacts['raw.pyi']).body
-                               if isinstance(fn, ast.FunctionDef))
+                               if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)))
             declared = sorted(row['name'] for row in json.loads(artifacts['declarations.json'])['declarations'])
             assert names == raw_names == declared, lowering.job
             defaults = {}
@@ -404,7 +404,8 @@ def verify_construction(repo, root, runtime, run):
             arguments = []
             for name, fn in zip(callbacks, functions):
                 lowering.context = fn.name + '.return'
-                arguments.append(f'{name}: (_, _) => {example(lowering, fn.returns)}')
+                async_modifier = 'async ' if isinstance(fn, ast.AsyncFunctionDef) else ''
+                arguments.append(f'{name}: (_, _) {async_modifier}=> {example(lowering, fn.returns)}')
             nominal_values = {name: expected_result(lowering, ast.Name(id=name))
                               for name in lowering.codecs}
             probes = emitter.agreement_probes(job, nominal_values)['probes']
@@ -426,6 +427,8 @@ def verify_construction(repo, root, runtime, run):
                 call = by_name[fn.name]['call']
                 if not job['inline']:
                     call = job['name'] + '.' + call
+                if by_name[fn.name]['async']:
+                    call = 'await ' + call
                 script.append(f'assert {call} == {expected_result(lowering, fn.returns)}, {fn.name!r}')
             script.append('42')
             scripts.append(emitter.quote('\n'.join(script)))
@@ -448,7 +451,7 @@ def verify_construction(repo, root, runtime, run):
             path = directory / f'case_{index}.dart'
             # Each case owns its library so private generated names retain their scope.
             expected = emitter.quote('\n'.join(sorted(fn.name for fn in ast.parse(job['source']).body
-                                                      if isinstance(fn, ast.FunctionDef))))
+                                                      if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)))))
             path.write_text("// ignore_for_file: unused_import, unused_element, camel_case_types\n"
                             "import 'dart:typed_data';\n"
                             "import 'package:dart_monty/dart_monty.dart';\n" +

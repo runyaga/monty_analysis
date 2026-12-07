@@ -127,14 +127,29 @@ lane['generate'](Path(sys.argv[2]))
         output = generate('def value() -> int: ...')
         self.assertIn('required int Function(HostCall call, _$SampleValueArgs args) $value', output)
         self.assertNotIn('FutureOr', output)
-        with self.assertRaisesRegex(ValueError, 'bindAsync and HostRecovery'):
-            generate('async def later() -> int: ...')
 
-    def test_async_rejection_names_missing_public_apis(self):
-        for annotation in ('int', 'list[str]', 'HostOptional[int]'):
-            with self.subTest(annotation=annotation), self.assertRaisesRegex(
-                    ValueError, r'sample.pyi:1:.*bindAsync and HostRecovery.*synchronous def'):
-                generate(f'async def later(value: {annotation}) -> int: ...')
+    def test_async_emission_in_inline_and_module_forms(self):
+        for inline in (True, False):
+            for form in ('functions', 'class'):
+                for annotation in ('int', 'list[str]', 'HostOptional[int]'):
+                    with self.subTest(inline=inline, form=form, annotation=annotation):
+                        output = emit.Lowering(dict(name='sample', library='sample.dart',
+                            source_path='sample.pyi', inline=inline, form=form, integers='int',
+                            source=f'async def later(value: {annotation}) -> int: ...')).emit()
+                        self.assertIn(".bindAsync('later',", output)
+                        self.assertIn('required Future<int> Function(HostCall call, _$SampleLaterArgs args)', output)
+                        self.assertIn('HostCallableShape(parameters: _$SampleLaterSignature.shape.parameters, '
+                                      'result: _$SampleLaterSignature.shape.result, isAsync: true)', output)
+                        self.assertNotIn('.bindSync(', output)
+                        if form == 'class':
+                            self.assertIn('Future<int> later(HostCall call, _$SampleLaterArgs args);', output)
+
+    def test_async_shape_with_supplement(self):
+        output = generate('async def later(value: int = ...) -> int: ...')
+        self.assertIn('HostCallableShape _$SampleLaterShape(_$SampleSupplement supplement)', output)
+        self.assertIn('parameters: _$SampleLaterSignature(supplement).shape.parameters', output)
+        self.assertIn('result: _$SampleLaterSignature(supplement).shape.result, isAsync: true', output)
+        self.assertIn("_$SampleLaterSignature(supplement).bindAsync('later',", output)
 
     def test_omittable_requires_whole_non_variadic_parameter(self):
         for annotation in ('HostOptional[int]', 'list[HostOptional[int]]',
@@ -1089,8 +1104,11 @@ class H5RegistrationTest(unittest.TestCase):
         self.assertTrue(all(row['expected'] == 'accepted' for row in emit.agreement_probes(job)['probes']
                             if row['case'].startswith('integer-')))
         job['source'] = 'async def f() -> int: ...'
-        with self.assertRaisesRegex(ValueError, 'bindAsync and HostRecovery'):
-            emit.agreement_probes(job)
+        rows = emit.agreement_probes(job)['probes']
+        self.assertTrue(rows)
+        self.assertTrue(all(row['async'] for row in rows))
+        self.assertTrue(all(row['call'].startswith('f(') for row in rows))
+        self.assertTrue(all('await' not in row['call'] for row in rows))
 
     def test_module_paths_and_dart_keywords(self):
         for name in ('set', 'type', 'sync', '_internal', 'tools.nested',

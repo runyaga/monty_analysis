@@ -74,10 +74,10 @@ dart_monty:
 Generated free-function factories return `HostBindings`.
 Generated module factories return `ExternalModule.declared` values for `HostBindings(modules:)`.
 Each callback receives `HostCall` and its generated argument object.
-Registration uses `HostSignature.bindSync` and preserves Python names and docstrings.
+Registration uses `HostSignature.bindSync` for `def` and `HostSignature.bindAsync` for `async def`.
+Async callbacks and generated host methods return `Future<R>`.
+Both binders preserve Python names and docstrings.
 Classes, decorators, re-exports and annotated module values require hand-written declarations.
-Async generation requires the runtime's `bindAsync` and `HostRecovery` APIs.
-The H5 runtime supplies synchronous binding only.
 Nominal codec annotations fail generation because the runtime cannot resolve their declared hints.
 Python identifiers must normalize to ASCII for runtime stub scanning.
 

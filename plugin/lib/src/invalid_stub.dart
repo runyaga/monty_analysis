@@ -83,7 +83,8 @@ class StubCheckoutVisitor extends RecursiveAstVisitor<void> {
       final node = facts.resolve(item);
       if (node is MethodInvocation &&
           !cascade(node) &&
-          runtimeApi(node.methodName.element, 'HostSignature', 'bindSync') &&
+          (runtimeApi(node.methodName.element, 'HostSignature', 'bindSync') ||
+              runtimeApi(node.methodName.element, 'HostSignature', 'bindAsync')) &&
           facts.positional(node.argumentList).length >= 2)
         return true;
     }

@@ -1,5 +1,5 @@
 ExternalModule generatedModule() => _$agreementModule(
-  CALLBACK: (_, args) => record([
+  CALLBACK: (_, args) ASYNC=> record([
     args.value, args.other, args.items, args.flag, args.options,
   ]),
 );

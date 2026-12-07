@@ -150,7 +150,7 @@ class _Namespace {
     if (node is! MethodInvocation || cascade(node) || !runtimeApi(node.methodName.element, owner)) return null;
     final method = node.methodName.element?.name;
     if (owner == 'HostSignature' &&
-        !{'bindSync', 'bindMethod', 'bindClassMethod', 'bindStaticMethod'}.contains(method)) {
+        !{'bindSync', 'bindAsync', 'bindMethod', 'bindClassMethod', 'bindStaticMethod'}.contains(method)) {
       return null;
     }
     if (owner == 'HostMember' && !{'field', 'property', 'fieldParameter'}.contains(method)) return null;

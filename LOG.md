@@ -1759,3 +1759,179 @@ The focused regression suite passes all 12 tests after the final literal-type as
 The generated observer passes Dart analysis with fatal infos.
 The optional native checker asset is absent, so one Dart test skips.
 No files are staged or committed.
+# Route 1 async implementation
+
+2026-12-07: The working tree starts clean. The implementation follows `docs/design/ROUTE1-ASYNC.md`.
+The runtime checkout exports `bindAsync` without recovery at `563d6e6f3`.
+The indexed ADR describes recovery and is stale for this slice.
+Source: `dart_monty2/docs/adr/NNNN-host-callable-declarations.md@af69f2249b370359420f32c1f31397235352d446`.
+
+Problem: focused unittest imports fail because this Python resolves another `test` package.
+The focused command uses `PYTHONPATH=test` and top-level module names.
+
+Problem: the supplement regression uses a literal list default, which needs no supplement.
+The regression uses an ellipsis default to exercise the supplement branch.
+Problem: root and plugin package caches are absent. The plugin's sibling runtime path also does not exist.
+Package preparation uses the supplied runtime checkout without editing its files or tracked pubspecs.
+
+Milestone: steps 1 through 5 pass 12 focused Python tests.
+The command covers async emission, supplement shapes, probe markers and exact mutation paths.
+Command: `PYTHONPATH=test python3 -m unittest test_emit.EmitTest.test_sync_handler_rejects_future_signature test_emit.EmitTest.test_async_emission_in_inline_and_module_forms test_emit.EmitTest.test_async_shape_with_supplement test_emit.H5RegistrationTest.test_agreement_probes_follow_runtime_conversion test_runtime_agreement.AgreementTest`.
+Output: `Ran 12 tests in 0.007s`, then `OK`.
+
+Problem: plugin dependency resolution cannot reach pub.dev. The next attempt uses cached packages with `--offline`.
+Problem: root analysis runs before plugin package preparation and reports 564 missing-dependency issues.
+The acceptance analysis will run after package preparation.
+
+Problem: cached plugin resolution selects analyzer_testing 0.4.5 and exposes six existing API deprecations.
+Plugin preparation will use its declared baseline, analyzer_testing 0.4.1.
+Problem: both analyses report the absent sibling runtime path in `plugin/pubspec.yaml`.
+The allowed files exclude that pubspec, and the sibling path lies outside writable roots.
+The owner receives a request to supply the sibling link or authorize the pubspec change.
+
+Problem: seven root Dart tests cannot bind their local rehearsal HTTP server.
+The sandbox returns `SocketException: Failed to create server socket`, errno 1, for `127.0.0.1`.
+These tests belong to `test/check_packages_test.dart`, outside the allowed files.
+Problem: plugin `dart test` also rejects the absent sibling runtime path during automatic dependency resolution.
+
+Problem: the new Any advice fixture returns null, but `HostTypes.any` uses `MontyValue`.
+The fixture uses a throwing async callback so its result type satisfies the declaration.
+
+Milestone: both async advice regressions pass through the direct cached test runner.
+Output: `00:02 +2: All tests passed!`.
+
+Milestone: the runtime worker builds from the supplied checkout in the fixture cache.
+Output: `Finished release profile [optimized] target(s) in 4m 09s`.
+Problem: the verifier's first pub resolution cannot reach pub.dev.
+A fixture lock from offline resolution supplies cached packages for the next run.
+
+Problem: fixture analysis validates its stale sibling path despite the runtime override.
+The allowed consumer pubspec uses the runtime version constraint, and `verify.py` supplies the selected checkout override.
+Milestone: the consumer bindings, agreement probes and manifest regenerate with the async function.
+
+Milestone: the runtime consumer passes fatal-info analysis and compiles its Dart probe.
+Output: `PASS: generated and hand-written modules invoke every declared function`.
+The shared script awaits the async call in generated and manual modules.
+
+Milestone: the agreement proof detects both async mutations at the exact async model path.
+Output: `PASS: clean, ten field mutations, truncation mutation and eleven restored runs`.
+Both `pyi.async.mutated` and `manual.async.mutated` exit 1 with `MODEL DIFFERENCE`.
+Their path is `["declarations",0,"shape","async"]`.
+
+Milestone: `python3 test/fixtures/runtime_consumer/verify.py` exits 0 against the supplied runtime.
+Its construction proof passes 1636 generated cases and 4908 rendered stubs.
+All async inline and module cases pass runtime calls and declared-hint checks.
+The sync callback negative control also passes.
+Milestone: all 13 agreement unit and observer regressions pass, including resolved async values and conversion errors.
+Output: `Ran 13 tests in 5.650s`, then `OK`.
+
+Milestone: the full plugin suite passes through the cached direct test runner.
+Command: `dart --packages=.dart_tool/package_config.json /Users/runyaga/.pub-cache/hosted/pub.dev/test-1.33.0/bin/test.dart`.
+Output: `01:35 +284 ~2: All tests passed!`.
+The two skipped tests retain their existing runtime-contract reasons.
+Problem: exact Dart acceptance chains still exit 2 at the absent plugin pubspec path.
+Root `dart test` runs separately and reports `00:44 +37 ~1 -7: Some tests failed.`.
+All seven failures have the local HTTP socket denial recorded above.
+
+Milestone: all 30 changed files match the allowed paths.
+The runtime checkout remains clean under `git status --short`.
+No commit or push occurs.
+The root native-checker bridge test retains its absent-build skip.
+
+
+Milestone: the full Python acceptance command exits 0.
+Output: Ran 121 tests in 64.832s, then OK.
+
+## Route 1 acceptance evidence
+
+python3 -m unittest discover -s test -p 'test*.py'
+Exit: 0
+
+```text
+----------------------------------------------------------------------
+Ran 121 tests in 64.832s
+
+OK
+```
+
+python3 test/fixtures/runtime_consumer/verify.py
+Exit: 0
+
+```text
+PASS: 192 accepted and rejected scanner rule inputs agree with the Python port
+PASS: 4908 generated raw, narrowed and bare stubs pass runtime scanning
+PASS: 1636 generated cases construct, bind, call and check declared hints for every function
+PASS: 607 adversarial identifier spellings with defaults and variadics in both forms and registration modes
+PASS: 12 scanner input jobs generate and 30 unsafe inputs fail before emission
+PASS: 880 literal container defaults construct and 580 invalid defaults fail generation
+PASS: generated sync callback rejects Future<int>
+```
+
+dart analyze --fatal-infos && dart test
+Exit: 2
+
+```text
+Analyzing ma-route1...
+
+warning - plugin/pubspec.yaml:18:11 - The path '../../dart_monty2/packages/dart_monty' doesn't exist. Try creating the referenced path or using a path that exists. - path_does_not_exist
+
+1 issue found.
+```
+
+plugin/: dart analyze --fatal-infos && dart test
+Exit: 2
+
+```text
+Analyzing plugin...
+
+warning - pubspec.yaml:18:11 - The path '../../dart_monty2/packages/dart_monty' doesn't exist. Try creating the referenced path or using a path that exists. - path_does_not_exist
+
+1 issue found.
+```
+
+Async mutation evidence:
+
+```text
+RUN pyi.async.mutated exit=1
+MODEL DIFFERENCE {"path":["declarations",0,"shape","async"],"generated":true,"manual":false}
+RUN manual.async.mutated exit=1
+MODEL DIFFERENCE {"path":["declarations",0,"shape","async"],"generated":false,"manual":true}
+```
+
+Changed files:
+
+```text
+LOG.md
+README.md
+lib/src/hostgen/emit.py
+plugin/lib/src/binding_collision.dart
+plugin/lib/src/invalid_declaration.dart
+plugin/lib/src/invalid_stub.dart
+plugin/lib/src/unproven_binding.dart
+plugin/test/advice_agreement_test.dart
+plugin/test/collision_agreement_test.dart
+plugin/test/declaration_agreement_test.dart
+plugin/test/stub_agreement_test.dart
+test/fixtures/runtime_consumer/agreement/generated.dart.txt
+test/fixtures/runtime_consumer/bin/probe.dart
+test/fixtures/runtime_consumer/bin/probe.g.dart
+test/fixtures/runtime_consumer/construction_probe.py
+test/fixtures/runtime_consumer/hostgen.manifest.json
+test/fixtures/runtime_consumer/hostgen/bin/probe/free.agreement.json
+test/fixtures/runtime_consumer/hostgen/bin/probe/nominal.agreement.json
+test/fixtures/runtime_consumer/hostgen/bin/probe/runtime.agreement.json
+test/fixtures/runtime_consumer/hostgen/bin/probe/runtime.bare.pyi
+test/fixtures/runtime_consumer/hostgen/bin/probe/runtime.declarations.json
+test/fixtures/runtime_consumer/hostgen/bin/probe/runtime.narrowed.pyi
+test/fixtures/runtime_consumer/hostgen/bin/probe/runtime.raw.pyi
+test/fixtures/runtime_consumer/pubspec.yaml
+test/fixtures/runtime_consumer/runtime.pyi
+test/fixtures/runtime_consumer/verify.py
+test/test_emit.py
+test/test_runtime_agreement.py
+tool/agreement_observer.dart.txt
+tool/runtime_agreement.py
+```
+
+Unverified: exact Dart acceptance requires the sibling runtime path and local HTTP socket access.
+The optional native-checker bridge and two runtime result-contract tests retain their existing skips.

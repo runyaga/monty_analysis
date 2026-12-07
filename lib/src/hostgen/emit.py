@@ -706,9 +706,6 @@ class Lowering:
                 self.error(node, 'type statements require explicit TypeAlias annotations. Use Name: TypeAlias = T without type parameters')
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 self.error(node, 'unsupported module statement. Use hand-written declarations')
-            if isinstance(node, ast.AsyncFunctionDef):
-                self.error(node, 'async declarations require bindAsync and HostRecovery, absent from the dart_monty public API. '
-                           'Use a synchronous def until the runtime exports both names')
             if node.name in names or node.decorator_list:
                 self.error(node, 'decorators and @overload require hand-written declarations')
             names.add(node.name)
@@ -1072,7 +1069,8 @@ class Lowering:
         for entry in entries:
             method, args, result, declaration = entry['callback']
             signature = entry['signature'] + ('(supplement)' if entry['has_recipe'] else '')
-            lines.append(f'    {signature}.bindSync({quote(declaration[0])},')
+            binder = 'bindAsync' if entry['is_async'] else 'bindSync'
+            lines.append(f'    {signature}.{binder}({quote(declaration[0])},')
             lines.append(f'      (call, value) => {entry["parameter"]}(call, {args}({entry["unpack"]})), docstring: {entry["docs"]}),')
         lines += ['  ])' + ('])' * (len(module_name.split('.')) - 1) if not job['inline'] else '') + ';', '}']
         if job['form'] == 'class':
@@ -1152,10 +1150,15 @@ class Lowering:
             supplement = '_$' + mod + 'Supplement'
             signature_head = f'HostSignature<{product}, {result}> {signature}({supplement} supplement) =>' if has_recipe else f'final {signature} ='
             lines += [f'{signature_head} {builder}.returns({descriptor});']
+            signature_value = signature + ('(supplement)' if has_recipe else '')
+            shape_value = signature_value + '.shape'
+            if is_async:
+                shape_value = (f'HostCallableShape(parameters: {signature_value}.shape.parameters, '
+                               f'result: {signature_value}.shape.result, isAsync: true)')
             if has_recipe:
-                lines.append(f'HostCallableShape {shape}({supplement} supplement) => {signature}(supplement).shape;')
+                lines.append(f'HostCallableShape {shape}({supplement} supplement) => {shape_value};')
             else:
-                lines.append(f'final {shape} = {signature}.shape;')
+                lines.append(f'final {shape} = {shape_value};')
             entries.append(dict(callback=(method, args_class, callback_result, (fn.name, declaration)),
                                 parameter=self.identifier(fn.name, fn, scope='factory', dollar=True),
                                 signature=signature, product=product, result=result,
@@ -1439,6 +1442,10 @@ def agreement_probes(job, nominal_values=None):
             base = call()
             rows.append(dict(declaration=fn.name, parameter=None, case='unexpected-keyword',
                              call=base[:-1] + ('' if base.endswith('()') else ', ') + 'unexpected=1)', expected='TypeError'))
+    async_names = {fn.name for fn in lowering.scalar_functions()
+                   if isinstance(fn, ast.AsyncFunctionDef)}
+    for row in rows:
+        row['async'] = row['declaration'] in async_names
     return {'schema': 1, 'module': job['name'], 'probes': rows}
 
 

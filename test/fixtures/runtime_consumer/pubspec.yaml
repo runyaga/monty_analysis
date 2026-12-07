@@ -3,8 +3,7 @@ publish_to: none
 environment:
   sdk: ^3.14.0
 dependencies:
-  dart_monty:
-    path: ../../../../dart_monty2/packages/dart_monty
+  dart_monty: ^0.160.0-dev.1
 dart_monty:
   hostgen:
     free:
