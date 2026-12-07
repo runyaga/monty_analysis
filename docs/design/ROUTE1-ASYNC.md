@@ -28,11 +28,15 @@ repairs the async agreement proof. Classes are a later slice.
 1. `emit.py`: delete the async refusal (`:709`). Registration emits
    `.bindAsync(` for an async entry and `.bindSync(` otherwise (`:1075`).
    The emitted `...Shape` for an async function must report `isAsync: true`.
-   `HostSignature.shape` is always synchronous, so take the shape from the
-   bound function or build `HostCallableShape(..., isAsync: true)`, whichever
-   the public API allows.
-2. `emit.py` `agreement_probes` (`:1326`): async probes await the call, so a
-   probe observes the resolved value or the raised error, not a pending future.
+   `HostSignature.shape` is always synchronous and `ExternalFunction` has no
+   public shape getter, so emit `HostCallableShape(parameters: ..., result:
+   ..., isAsync: true)` from the signature's shape.
+2. Async probes observe the resolved value or the raised error, not a pending
+   future. `agreement_probes` (`emit.py:1326`) marks a probe as async and
+   leaves the call text unprefixed. Each consumer adds `await` in one place:
+   `tool/agreement_observer.dart.txt:188` builds `agreement.<call>`, and
+   `construction_probe.py:426` to `:429` builds `<module>.<call>`, so the
+   `await` goes before the qualified call, never inside it and never twice.
 3. `tool/runtime_agreement.py`: async is a field difference like the others.
    The `manual.async` mutation becomes `.bindSync('sample', (_, args) {` to
    `.bindAsync('sample', (_, args) async {`. Detection for `async` uses the
@@ -48,10 +52,16 @@ repairs the async agreement proof. Classes are a later slice.
 6. Runtime consumer fixture: add one async function. `verify.py:59` and
    `construction_probe.py` (`:280`, `:407`, `:429`, `:451`) accept
    `ast.AsyncFunctionDef` and await async calls in their Python assertions.
+   `test/fixtures/runtime_consumer/bin/probe.dart` supplies the new
+   `Future<R>` callback, binds the manual counterpart with `bindAsync`, and
+   its script awaits the call.
 7. Analyzer plugin: every rule that recognises `bindSync` also recognises
    `bindAsync` (`plugin/lib/src/binding_collision.dart:153`,
    `invalid_declaration.dart:68`, `:133`, `invalid_stub.dart:86`,
-   `unproven_binding.dart:187`, `:219`), with one test per rule.
+   `unproven_binding.dart:187`, `:219`), with one test per rule. At
+   `unproven_binding.dart:229` the receiver-descriptor branch excludes
+   `bindAsync` as it excludes `bindSync`, so a callback argument is never read
+   as a receiver type.
 8. README lines 77 to 80 describe sync and async registration. Regenerate the
    fixtures and the manifest.
 
